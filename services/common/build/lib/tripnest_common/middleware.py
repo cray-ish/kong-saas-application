@@ -1,0 +1,63 @@
+"""ASGI middleware: request ID propagation and access logging."""
+
+import logging
+import time
+import uuid
+
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from tripnest_common.logging import request_id_ctx
+
+REQUEST_ID_HEADER = "x-request-id"
+_QUIET_PATHS = {"/health"}
+
+logger = logging.getLogger("tripnest.access")
+
+
+class RequestContextMiddleware:
+    """Reuses the caller's X-Request-ID (e.g. set by the gateway) or creates one.
+
+    The ID is stored in a context variable so logs and outgoing service-to-service
+    calls carry it, and it is echoed back on the response.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = dict(scope.get("headers", []))
+        request_id = headers.get(REQUEST_ID_HEADER.encode(), b"").decode() or uuid.uuid4().hex
+        token = request_id_ctx.set(request_id)
+        started = time.perf_counter()
+        status_code = 500
+
+        async def send_with_request_id(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+                message["headers"] = [
+                    *message.get("headers", []),
+                    (REQUEST_ID_HEADER.encode(), request_id.encode()),
+                ]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_request_id)
+        finally:
+            if scope["path"] not in _QUIET_PATHS:
+                logger.info(
+                    "request",
+                    extra={
+                        "fields": {
+                            "method": scope["method"],
+                            "path": scope["path"],
+                            "status": status_code,
+                            "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                        }
+                    },
+                )
+            request_id_ctx.reset(token)

@@ -1,0 +1,129 @@
+import { useQuery } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router";
+
+import { flightsApi, type FlightSearch } from "../../api/endpoints";
+import type { Fare, Flight } from "../../api/types";
+import { EmptyState, ErrorBanner, Spinner } from "../../components/Feedback";
+import { addDays, isoDateIn, prettyDate, today } from "../../lib/format";
+import { useTrip } from "../trip/TripContext";
+import { AirportField } from "./AirportField";
+import { FlightCard } from "./FlightCard";
+
+const SORTS = [
+  { value: "price", label: "Cheapest" },
+  { value: "departure", label: "Earliest" },
+  { value: "duration", label: "Fastest" },
+] as const;
+
+/** The search lives in the URL, so results can be shared and survive reloads. */
+function useFlightSearchParams(): [FlightSearch | null, (s: FlightSearch) => void] {
+  const [params, setParams] = useSearchParams();
+  const search: FlightSearch | null =
+    params.get("origin") && params.get("destination") && params.get("date")
+      ? {
+          origin: params.get("origin")!,
+          destination: params.get("destination")!,
+          date: params.get("date")!,
+          passengers: Number(params.get("passengers") ?? 1),
+          sort: (params.get("sort") as FlightSearch["sort"]) ?? "price",
+        }
+      : null;
+  const update = (s: FlightSearch) =>
+    setParams({ origin: s.origin, destination: s.destination, date: s.date, passengers: String(s.passengers), sort: s.sort ?? "price" });
+  return [search, update];
+}
+
+export function FlightsPage() {
+  const [search, setSearch] = useFlightSearchParams();
+  const [form, setForm] = useState<FlightSearch>(
+    search ?? { origin: "DAC", destination: "DXB", date: addDays(today(), 7), passengers: 1, sort: "price" },
+  );
+  const trip = useTrip();
+  const navigate = useNavigate();
+
+  const results = useQuery({
+    queryKey: ["flights", search],
+    queryFn: () => flightsApi.search(search!),
+    enabled: search !== null,
+  });
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setSearch(form);
+  };
+
+  const choose = (flight: Flight, fare: Fare) => {
+    trip.chooseFlight({ flight, fare, fareClass: fare.fare_class, passengers: search!.passengers });
+    const arrival = isoDateIn(flight.arrival_at, flight.destination.timezone);
+    navigate(`/hotels?${new URLSearchParams({ city: flight.destination.city, checkin: arrival, checkout: addDays(arrival, 3), guests: String(search!.passengers) })}`);
+  };
+
+  return (
+    <>
+      <section className="hero">
+        <h1>Where to next?</h1>
+        <p>Real airports, live seat availability, one booking for your flight and hotel.</p>
+        <form className="search" onSubmit={submit}>
+          <AirportField label="From" value={form.origin} onChange={(origin) => setForm({ ...form, origin })} />
+          <AirportField label="To" value={form.destination} onChange={(destination) => setForm({ ...form, destination })} />
+          <div className="field">
+            <label htmlFor="date">Depart</label>
+            <input id="date" type="date" min={today()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />
+          </div>
+          <div className="field field--narrow">
+            <label htmlFor="pax">Travelers</label>
+            <select id="pax" value={form.passengers} onChange={(e) => setForm({ ...form, passengers: Number(e.target.value) })}>
+              {Array.from({ length: 9 }, (_, i) => i + 1).map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </div>
+          <button className="button button--primary" type="submit">
+            Search flights
+          </button>
+        </form>
+      </section>
+
+      {search && (
+        <section className="results">
+          <div className="results__header">
+            <h2>
+              {search.origin} → {search.destination} <span>· {prettyDate(search.date)}</span>
+            </h2>
+            <div className="segmented" role="group" aria-label="Sort">
+              {SORTS.map((s) => (
+                <button key={s.value} className={search.sort === s.value ? "active" : ""} onClick={() => setSearch({ ...search, sort: s.value })}>
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {results.isPending && <Spinner label="Checking fares with airlines…" />}
+          {results.isError && <ErrorBanner error={results.error} />}
+          {results.data && results.data.items.length === 0 && (
+            <EmptyState title="No flights on this day">Try another date, or another nearby airport.</EmptyState>
+          )}
+          {results.data && results.data.items.length > 0 && (
+            <>
+              <p className="muted">{results.data.total} flights</p>
+              <div className="stack">
+                {results.data.items.map((flight) => (
+                  <FlightCard
+                    key={flight.id}
+                    flight={flight}
+                    passengers={search.passengers}
+                    selectedFare={trip.flight?.flight.id === flight.id ? trip.flight.fareClass : undefined}
+                    onSelect={(fare) => choose(flight, fare)}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+
