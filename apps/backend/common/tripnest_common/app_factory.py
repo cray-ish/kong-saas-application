@@ -79,7 +79,7 @@ def create_service_app(
         lifespan=lifespan,
         generate_unique_id_function=_operation_id,
     )
-    app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(RequestContextMiddleware, service_version=settings.service_version)
     register_exception_handlers(app)
 
     app.include_router(_health_router(settings, health_checks))

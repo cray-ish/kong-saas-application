@@ -6,7 +6,8 @@ locals {
     ai            = var.act >= 4
     ai_single     = var.act == 4 # act 4 uses ai-proxy; act 5 swaps it for ai-proxy-advanced
     ai_governance = var.act >= 5
-    agents        = var.act >= 6
+    billing       = var.act >= 6
+    agents        = var.act >= 7
   }
 
   tags = ["tripnest", "managed-by-terraform"]
@@ -36,6 +37,7 @@ locals {
     developers_client_secret = "{vault://${local.vault_prefix}/developers-client-secret}"
     session_secret           = "{vault://${local.vault_prefix}/session-secret}"
     embeddings_auth_header   = "{vault://${local.vault_prefix}/openai-auth-header}"
+    konnect_metering_token   = "{vault://${local.vault_prefix}/konnect-metering-token}"
   }
 
   # ---- Identity ----

@@ -6,6 +6,8 @@ import { defineConfig } from "vite";
 const flights = process.env.FLIGHTS_URL ?? "http://localhost:8101";
 const hotels = process.env.HOTELS_URL ?? "http://localhost:8201";
 const bookings = process.env.BOOKINGS_URL ?? "http://localhost:8301";
+// Smart search talks to Kong's AI Gateway (act 4 onward); there is no AI behind the plain services.
+const kong = process.env.KONG_URL ?? "http://localhost:8000";
 
 export default defineConfig({
   plugins: [react()],
@@ -16,6 +18,8 @@ export default defineConfig({
       "/api/airports": flights,
       "/api/hotels": hotels,
       "/api/bookings": bookings,
+      "/ai": kong,
+      "/auth": kong, // Keycloak sign-in, served through Kong
     },
   },
 });

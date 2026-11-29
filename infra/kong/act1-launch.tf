@@ -5,19 +5,21 @@
 # =======================================================================================
 
 # ---- Secrets: env vault. {vault://tripnest/openai-auth-header} reads TRIPNEST_OPENAI_AUTH_HEADER from Kong's environment.
-resource "kong-gateway_vault" "env" {
-  name        = "env"
-  prefix      = local.vault_prefix
-  description = "TripNest secrets from the Kong container environment"
-  config      = jsonencode({ prefix = "TRIPNEST_" })
-  tags        = local.tags
+resource "konnect_gateway_vault" "env" {
+  control_plane_id = local.cp_id
+  name             = "env"
+  prefix           = local.vault_prefix
+  description      = "TripNest secrets from the Kong container environment"
+  config           = jsonencode({ prefix = "TRIPNEST_", base64_decode = false }) # base64_decode: Konnect default, avoids drift
+  tags             = local.tags
 }
 
 # ---- Flights: two replicas behind one upstream ----------------------------------------
-resource "kong-gateway_upstream" "flights" {
-  name      = "flights-upstream"
-  algorithm = "round-robin"
-  tags      = local.tags
+resource "konnect_gateway_upstream" "flights" {
+  control_plane_id = local.cp_id
+  name             = "flights-upstream"
+  algorithm        = "round-robin"
+  tags             = local.tags
 
   # Health checks exist from day one but only probe from act 2 (interval 0 = off).
   healthchecks = {
@@ -51,12 +53,20 @@ resource "kong-gateway_upstream" "flights" {
   }
 }
 
-resource "kong-gateway_target" "flights" {
-  for_each    = toset(var.flights_targets)
-  upstream_id = kong-gateway_upstream.flights.id
-  target      = each.value
-  weight      = 100
-  tags        = local.tags
+resource "konnect_gateway_target" "flights" {
+  for_each         = toset(var.flights_targets)
+  control_plane_id = local.cp_id
+  upstream_id      = konnect_gateway_upstream.flights.id
+  target           = each.value
+  weight           = 100
+  tags             = local.tags
+
+  lifecycle {
+    # When the upstream changes (health checks switch on in act 2) the provider reports its id as "known after
+    # apply", which would REPLACE these targets, leaving flights with no backends for a moment mid-demo. The
+    # upstream itself is never replaced, so its id never really changes.
+    ignore_changes = [upstream_id]
+  }
 }
 
 # ---- The APIs: generated from each team's OpenAPI spec --------------------------------
@@ -65,28 +75,54 @@ resource "kong-gateway_target" "flights" {
 # Plugins in later acts attach to those generated services, so every operation is covered automatically.
 
 # ---- The web app (not an API, so written by hand) -------------------------------------
-resource "kong-gateway_service" "web" {
-  name     = "web"
-  protocol = local.svc.web.protocol
-  host     = local.svc.web.host
-  port     = local.svc.web.port
-  path     = local.svc.web.path
-  tags     = local.tags
+resource "konnect_gateway_service" "web" {
+  control_plane_id = local.cp_id
+  name             = "web"
+  protocol         = local.svc.web.protocol
+  host             = local.svc.web.host
+  port             = local.svc.web.port
+  path             = local.svc.web.path
+  tags             = local.tags
 }
 
 # Catch-all prefix route. The generated API routes are regex routes with methods, which Kong evaluates first.
-resource "kong-gateway_route" "web" {
-  name       = "web"
-  paths      = ["/"]
-  methods    = ["GET", "HEAD"]
-  strip_path = false
-  protocols  = ["http", "https"]
-  service    = { id = kong-gateway_service.web.id }
-  tags       = local.tags
+resource "konnect_gateway_route" "web" {
+  control_plane_id = local.cp_id
+  name             = "web"
+  paths            = ["/"]
+  methods          = ["GET", "HEAD"]
+  strip_path       = false
+  protocols        = ["http", "https"]
+  service          = { id = konnect_gateway_service.web.id }
+  tags             = local.tags
+}
+
+# ---- Keycloak, served through the gateway at /auth -------------------------------------
+# On from act 1: travelers sign in from the start. Until act 3 nothing *checks* their tokens, which is the point.
+resource "konnect_gateway_service" "keycloak" {
+  control_plane_id = local.cp_id
+  name             = "keycloak"
+  protocol         = local.svc.keycloak.protocol
+  host             = local.svc.keycloak.host
+  port             = local.svc.keycloak.port
+  path             = local.svc.keycloak.path
+  tags             = local.tags
+}
+
+resource "konnect_gateway_route" "keycloak" {
+  control_plane_id = local.cp_id
+  name             = "keycloak"
+  paths            = ["/auth"]
+  strip_path       = true
+  preserve_host    = true
+  protocols        = ["http", "https"]
+  service          = { id = konnect_gateway_service.keycloak.id }
+  tags             = local.tags
 }
 
 # ---- Observability: on for every route from day one -----------------------------------
-resource "kong-gateway_plugin_prometheus" "global" {
+resource "konnect_gateway_plugin_prometheus" "global" {
+  control_plane_id = local.cp_id
   config = {
     status_code_metrics     = true
     latency_metrics         = true
@@ -94,12 +130,14 @@ resource "kong-gateway_plugin_prometheus" "global" {
     upstream_health_metrics = true
     per_consumer            = true
     ai_metrics              = true
+    wasm_metrics            = false # Konnect's default, stated to avoid drift
   }
   tags = local.tags
 }
 
 # Spans for every request. Kong also needs KONG_TRACING_INSTRUMENTATIONS=all and KONG_TRACING_SAMPLING_RATE=1.0.
-resource "kong-gateway_plugin_opentelemetry" "global" {
+resource "konnect_gateway_plugin_opentelemetry" "global" {
+  control_plane_id = local.cp_id
   config = {
     traces_endpoint = var.otel_traces_endpoint
     sampling_rate   = 1

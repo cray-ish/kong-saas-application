@@ -1,28 +1,39 @@
 # TripNest
 
 A small but real travel-booking SaaS, built as the backdrop for a Kong API Gateway + AI Gateway demo.
-See [PLAN.md](PLAN.md) for the demo storyline. This is **phase 1: the services and the web app**, with no gateway yet.
+See [PLAN.md](PLAN.md) for the demo storyline. The services, web app and runtime stack run on the laptop; Kong runs as a
+data plane on the laptop, managed from **Konnect** (control plane, region `sg`) with Terraform ([infra/kong](infra/kong/README.md)).
 
 ## Run it
 
-Requires Docker with Compose v2.
+Requires Docker with Compose v2, and `infra/.env` with your `KONNECT_TOKEN` (see `infra/.env.example`).
 
 ```bash
-make up        # build + start → http://localhost:8080
-make smoke     # end-to-end check through the web origin
-make reset     # wipe bookings, re-seed flights & hotels (before each rehearsal)
-make down      # stop (make clean also deletes data)
+make up              # services, web, Keycloak, Redis, PII service, Jaeger, Prometheus, Grafana (generates demo secrets)
+make act N=1         # configure Kong in Konnect for act 1 (first run also creates the control plane)
+make kong-up         # start the local Kong data plane → http://localhost:8000
+make passwords       # demo logins (alice, mallory, partner developers, Keycloak + Grafana admin)
+make act N=2         # move the story on; each act waits until Kong has the new configuration
+make reset           # wipe bookings, re-seed flights & hotels (before each rehearsal)
+make down            # stop (make clean also deletes data)
 ```
 
-First start takes ~1 minute: the flights database is seeded with ~190k flights.
+First start takes a few minutes: images download and the flights database is seeded with ~190k flights.
 
 | What | URL (localhost only) |
 |---|---|
-| TripNest web app | http://localhost:8080 |
-| Flights API docs (replica 1 / 2) | http://localhost:8101/docs · http://localhost:8102/docs |
-| Hotels API docs | http://localhost:8201/docs |
-| Bookings API docs | http://localhost:8301/docs |
+| **TripNest through Kong** (the demo entrance) | http://localhost:8000 |
+| TripNest web app directly (no gateway) | http://localhost:8080 |
+| Konnect: configuration, data plane, analytics | cloud.konghq.com › Gateway Manager › `tripnest` |
+| Grafana dashboard "TripNest × Kong" | http://localhost:3000 |
+| Jaeger traces | http://localhost:16686 |
+| Keycloak admin console (realm `tripnest`) | http://localhost:8180/auth/admin |
+| Prometheus | http://localhost:9090 |
+| Service API docs (direct, for development) | flights :8101/:8102 (v2 :8103) · hotels :8201 · bookings :8301 → `/docs` |
 | Postgres | `localhost:5433` (user `postgres`) |
+
+Demo secrets (passwords, client secrets) are generated per laptop into `infra/secrets/` (git-ignored); the repo holds
+only the Keycloak realm template (`infra/keycloak/`).
 
 ## Architecture
 
@@ -40,12 +51,18 @@ Browser ──► web (nginx :8080) ──► /api/flights, /api/airports ─►
 - **bookings-svc**: books a flight and/or hotel in one payment. A saga holds the seats/rooms, charges a test payment token,
   then confirms. Any failure releases every hold and refunds. Passport numbers are encrypted at rest and masked in responses.
 
-### Identity (temporary)
+### Identity
 
-The services never authenticate anyone: they trust `X-User-Id`, `X-User-Email`, `X-Client-Id` and `X-Groups`
-headers from the edge. Right now the web app's dev sign-in ("Sign in as…") sends these itself. **In the next phase,
-Keycloak + Kong take over:** Kong validates the token, strips any client-sent identity headers and injects them from the token.
-No service code changes.
+Travelers sign in with **Keycloak** (realm `tripnest`, served through Kong at `/auth`; authorization code + PKCE via
+`keycloak-js`). Demo logins: `make passwords`.
+
+The services never authenticate anyone: they trust `X-User-Id`, `X-User-Email`, `X-Client-Id` and `X-Groups` headers.
+The web app sends its access token **and** those headers, copied from the token:
+
+- **Acts 1–2:** nothing checks the token, so the services trust whatever headers arrive. That's the hole Mallory uses.
+- **Act 3+:** Kong validates the token, strips identity headers sent by clients and sets them from the verified token.
+
+So the app works unchanged in every act, and no service code changes when Kong takes over.
 
 ### Repo layout
 
@@ -74,6 +91,10 @@ alembic/        migrations
 
 Shared plumbing (JSON logs, request IDs, error format, identity, health checks) lives in `apps/backend/common`.
 Every error has the same shape: `{"error": {"code", "message", "request_id", "details"}}`.
+
+**Smart search** (flights page): travelers describe a trip in plain English; the app sends it to Kong's AI Gateway
+(`/ai/chat`, act 4 onward), checks the answer (`features/smartsearch/intent.ts`, tested with `make web-test`) and
+fills in the search. Without Kong it says the AI Gateway isn't on yet.
 
 The web app (`apps/frontend/web/`, React + TypeScript + Vite + TanStack Query) is organised by feature (`features/flights`, `hotels`,
 `checkout`, `bookings`); all HTTP goes through `lib/apiClient.ts` and all auth through `auth/AuthContext.tsx`.

@@ -5,42 +5,46 @@
 # Switch provider live:  make act N=4 TF_ARGS="-var ai_provider=deepseek"
 # =======================================================================================
 
-resource "kong-gateway_service" "ai" {
+resource "konnect_gateway_service" "ai" {
   count = local.on.ai ? 1 : 0
 
-  name     = "ai-gateway"
-  protocol = local.svc.plugin.protocol
-  host     = local.svc.plugin.host
-  port     = local.svc.plugin.port
-  path     = local.svc.plugin.path
-  tags     = local.tags
+  control_plane_id = local.cp_id
+  name             = "ai-gateway"
+  protocol         = local.svc.plugin.protocol
+  host             = local.svc.plugin.host
+  port             = local.svc.plugin.port
+  path             = local.svc.plugin.path
+  tags             = local.tags
 }
 
-resource "kong-gateway_route" "ai_chat" {
+resource "konnect_gateway_route" "ai_chat" {
   count = local.on.ai ? 1 : 0
 
-  name       = "ai-chat"
-  paths      = ["/ai/chat"]
-  methods    = ["POST"]
-  strip_path = true
-  protocols  = ["http", "https"]
-  service    = { id = kong-gateway_service.ai[0].id }
-  tags       = local.tags
+  control_plane_id = local.cp_id
+  name             = "ai-chat"
+  paths            = ["/ai/chat"]
+  methods          = ["POST"]
+  strip_path       = true
+  protocols        = ["http", "https"]
+  service          = { id = konnect_gateway_service.ai[0].id }
+  tags             = local.tags
 }
 # Only signed-in callers reach the LLMs: same Keycloak bearer validation as the APIs (act3-identity.tf).
-resource "kong-gateway_plugin_openid_connect" "ai_chat" {
+resource "konnect_gateway_plugin_openid_connect" "ai_chat" {
   count = local.on.ai ? 1 : 0
 
-  route  = { id = kong-gateway_route.ai_chat[0].id }
-  config = local.oidc_bearer
-  tags   = local.tags
+  control_plane_id = local.cp_id
+  route            = { id = konnect_gateway_route.ai_chat[0].id }
+  config           = local.oidc_bearer
+  tags             = local.tags
 }
 
 # ---- Act 4 only: one provider at a time (act 5 replaces this with ai-proxy-advanced) ---
-resource "kong-gateway_plugin_ai_proxy" "chat" {
+resource "konnect_gateway_plugin_ai_proxy" "chat" {
   count = local.on.ai_single ? 1 : 0
 
-  route = { id = kong-gateway_route.ai_chat[0].id }
+  control_plane_id = local.cp_id
+  route            = { id = konnect_gateway_route.ai_chat[0].id }
   config = {
     route_type = "llm/v1/chat"
     auth = {
@@ -71,10 +75,11 @@ resource "kong-gateway_plugin_ai_proxy" "chat" {
 }
 
 # ---- One system prompt for every AI route, owned by the platform, not by each app -----
-resource "kong-gateway_plugin_ai_prompt_decorator" "assistant" {
+resource "konnect_gateway_plugin_ai_prompt_decorator" "assistant" {
   for_each = local.ai_routes
 
-  route = { id = each.value }
+  control_plane_id = local.cp_id
+  route            = { id = each.value }
   config = {
     prompts = {
       prepend = [{ role = "system", content = trimspace(var.assistant_system_prompt) }]
@@ -86,7 +91,7 @@ resource "kong-gateway_plugin_ai_prompt_decorator" "assistant" {
 locals {
   # Every route that talks to an LLM gets the same prompt and governance plugins.
   ai_routes = merge(
-    local.on.ai ? { chat = kong-gateway_route.ai_chat[0].id } : {},
-    local.on.agents ? { openai_compatible = kong-gateway_route.ai_v1[0].id } : {},
+    local.on.ai ? { chat = konnect_gateway_route.ai_chat[0].id } : {},
+    local.on.agents ? { openai_compatible = konnect_gateway_route.ai_v1[0].id } : {},
   )
 }

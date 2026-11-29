@@ -2,15 +2,16 @@ terraform {
   required_version = ">= 1.9"
 
   required_providers {
-    # Official provider for self-hosted Kong Gateway (talks to the Admin API).
-    kong-gateway = {
-      source  = "Kong/kong-gateway"
-      version = "~> 1.4.1"
+    # Kong Konnect: the control plane in the cloud. Every gateway entity below is created there, and the local Kong
+    # data plane (infra/docker-compose.yml) pulls its configuration from it.
+    konnect = {
+      source  = "Kong/konnect"
+      version = "~> 3.28.0"
     }
   }
 }
 
-provider "kong-gateway" {
-  server_url  = var.kong_admin_url
-  admin_token = var.kong_admin_token
+provider "konnect" {
+  server_url            = "https://${var.konnect_region}.api.konghq.com"
+  personal_access_token = var.konnect_token
 }

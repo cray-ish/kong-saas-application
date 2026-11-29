@@ -1,21 +1,21 @@
 # =======================================================================================
-# Act 6 (finale): Agents
+# Act 7 (finale): Agents
 # CEO: "Can AI agents book trips through us?"
 # The REST APIs become MCP tools, with no new service code. The agent's tool calls ("hands") go through /mcp
-# with Keycloak OAuth; its LLM calls ("brain") go through /ai/v1. Kong governs both.
+# with Keycloak OAuth; its LLM calls ("brain") go through /ai/v1. Kong governs both, and meters both (act 6).
 # =======================================================================================
 
 locals {
   mcp_tag = "tripnest-mcp"
 
-  # OpenAPI parameter objects (JSON strings, as the plugin expects). Mirrors apps/backend/*/app/api/routes/public.py.
+  # OpenAPI parameter objects. Mirrors apps/backend/*/app/api/routes/public.py.
   p = {
     origin         = { name = "origin", in = "query", required = true, description = "Origin airport IATA code, e.g. DXB", schema = { type = "string", pattern = "^[A-Za-z]{3}$" } }
     destination    = { name = "destination", in = "query", required = true, description = "Destination airport IATA code, e.g. LHR", schema = { type = "string", pattern = "^[A-Za-z]{3}$" } }
     date           = { name = "date", in = "query", required = true, description = "Departure date (YYYY-MM-DD), in the origin's local time", schema = { type = "string", format = "date" } }
     passengers     = { name = "passengers", in = "query", required = false, description = "Number of passengers (1-9)", schema = { type = "integer", minimum = 1, maximum = 9, default = 1 } }
-    fare_class     = { name = "fare_class", in = "query", required = false, description = "Only flights with seats in this fare class", schema = { type = "string", enum = ["ECONOMY", "PREMIUM_ECONOMY", "BUSINESS"] } }
-    flight_sort    = { name = "sort", in = "query", required = false, description = "Sort order", schema = { type = "string", enum = ["price", "departure", "duration"] } }
+    fare_class     = { name = "fare_class", in = "query", required = false, description = "Only flights with seats in this fare class: ECONOMY, PREMIUM_ECONOMY or BUSINESS", schema = { type = "string", enum = ["ECONOMY", "PREMIUM_ECONOMY", "BUSINESS"] } }
+    flight_sort    = { name = "sort", in = "query", required = false, description = "Sort order: price, departure or duration", schema = { type = "string", enum = ["price", "departure", "duration"] } }
     limit          = { name = "limit", in = "query", required = false, description = "Max results (1-50)", schema = { type = "integer", minimum = 1, maximum = 50, default = 10 } }
     flight_id      = { name = "flight_id", in = "path", required = true, description = "`id` from search_flights", schema = { type = "integer", minimum = 1 } }
     q              = { name = "q", in = "query", required = true, description = "IATA code, city or airport name", schema = { type = "string", minLength = 1, maxLength = 64 } }
@@ -29,7 +29,7 @@ locals {
     min_stars      = { name = "min_stars", in = "query", required = false, description = "Minimum hotel star rating (1-5)", schema = { type = "integer", minimum = 1, maximum = 5 } }
     hotel_id       = { name = "hotel_id", in = "path", required = true, description = "`id` from search_hotels", schema = { type = "integer", minimum = 1 } }
     reference      = { name = "reference", in = "path", required = true, description = "6-character booking reference, e.g. K7QX2M", schema = { type = "string", pattern = "^[A-Za-z0-9]{6}$" } }
-    booking_status = { name = "status", in = "query", required = false, description = "Only bookings with this status", schema = { type = "string", enum = ["PENDING", "CONFIRMED", "FAILED", "CANCELLED"] } }
+    booking_status = { name = "status", in = "query", required = false, description = "Only bookings with this status: PENDING, CONFIRMED, FAILED or CANCELLED", schema = { type = "string", enum = ["PENDING", "CONFIRMED", "FAILED", "CANCELLED"] } }
   }
 
   # Inline JSON Schema for POST /api/bookings ($ref is not supported by the plugin).
@@ -102,31 +102,39 @@ locals {
   # One MCP tool per OpenAPI operation, named after its operationId and attached to the route generated for that
   # same operation (openapi.generated.tf). The tool runs through that route's plugins: auth, limits, validation.
   mcp_tools = {
-    search_flights  = { route = kong-gateway_route.flights_search_flights.id, hints = local.read_only, body = null, params = ["origin", "destination", "date", "passengers", "fare_class", "flight_sort", "limit"], description = "Search one-way flights on a route and date that have seats for every passenger. Returns prices per fare class." }
-    get_flight      = { route = kong-gateway_route.flights_get_flight.id, hints = local.read_only, body = null, params = ["flight_id"], description = "Get one flight with its fares and seat availability." }
-    search_airports = { route = kong-gateway_route.flights_search_airports.id, hints = local.read_only, body = null, params = ["q", "limit"], description = "Find airports by IATA code, city or name. Use it to turn a city into an IATA code." }
-    search_hotels   = { route = kong-gateway_route.hotels_search_hotels.id, hints = local.read_only, body = null, params = ["city", "checkin", "checkout", "guests", "rooms", "min_stars", "limit"], description = "Search hotels in a city with rooms free for every night of the stay. Returns room types with prices." }
-    get_hotel       = { route = kong-gateway_route.hotels_get_hotel.id, hints = local.read_only, body = null, params = ["hotel_id", "checkin_opt", "checkout_opt", "guests", "rooms"], description = "Get one hotel; with checkin and checkout, include room prices for that stay." }
-    create_booking  = { route = kong-gateway_route.bookings_create_booking.id, hints = local.write, body = local.booking_request_body, params = [], description = "Book a flight, a hotel stay, or both, in one payment. Seats and rooms are reserved, the card is charged and the booking confirmed; if any step fails nothing is reserved or charged. Always confirm the trip and price with the user first." }
-    list_bookings   = { route = kong-gateway_route.bookings_list_bookings.id, hints = local.read_only, body = null, params = ["booking_status", "limit"], description = "List the caller's bookings, newest first." }
-    get_booking     = { route = kong-gateway_route.bookings_get_booking.id, hints = local.read_only, body = null, params = ["reference"], description = "Get one of the caller's bookings by reference." }
-    cancel_booking  = { route = kong-gateway_route.bookings_cancel_booking.id, hints = local.destructive, body = null, params = ["reference"], description = "Cancel a booking: releases seats and rooms and refunds the payment. Ask the user to confirm first." }
+    search_flights  = { route = konnect_gateway_route.flights_search_flights.id, hints = local.read_only, body = null, params = ["origin", "destination", "date", "passengers", "fare_class", "flight_sort", "limit"], description = "Search one-way flights on a route and date that have seats for every passenger. Returns prices per fare class." }
+    get_flight      = { route = konnect_gateway_route.flights_get_flight.id, hints = local.read_only, body = null, params = ["flight_id"], description = "Get one flight with its fares and seat availability." }
+    search_airports = { route = konnect_gateway_route.flights_search_airports.id, hints = local.read_only, body = null, params = ["q", "limit"], description = "Find airports by IATA code, city or name. Use it to turn a city into an IATA code." }
+    search_hotels   = { route = konnect_gateway_route.hotels_search_hotels.id, hints = local.read_only, body = null, params = ["city", "checkin", "checkout", "guests", "rooms", "min_stars", "limit"], description = "Search hotels in a city with rooms free for every night of the stay. Returns room types with prices." }
+    get_hotel       = { route = konnect_gateway_route.hotels_get_hotel.id, hints = local.read_only, body = null, params = ["hotel_id", "checkin_opt", "checkout_opt", "guests", "rooms"], description = "Get one hotel; with checkin and checkout, include room prices for that stay." }
+    create_booking  = { route = konnect_gateway_route.bookings_create_booking.id, hints = local.write, body = local.booking_request_body, params = [], description = "Book a flight, a hotel stay, or both, in one payment. Seats and rooms are reserved, the card is charged and the booking confirmed; if any step fails nothing is reserved or charged. Always confirm the trip and price with the user first." }
+    list_bookings   = { route = konnect_gateway_route.bookings_list_bookings.id, hints = local.read_only, body = null, params = ["booking_status", "limit"], description = "List the caller's bookings, newest first." }
+    get_booking     = { route = konnect_gateway_route.bookings_get_booking.id, hints = local.read_only, body = null, params = ["reference"], description = "Get one of the caller's bookings by reference." }
+    cancel_booking  = { route = konnect_gateway_route.bookings_cancel_booking.id, hints = local.destructive, body = null, params = ["reference"], description = "Cancel a booking: releases seats and rooms and refunds the payment. Ask the user to confirm first." }
   }
 }
 
 # ---- REST → MCP tools, each on its operation's own route ------------------------------
-resource "kong-gateway_plugin_ai_mcp_proxy" "tools" {
+resource "konnect_gateway_plugin_ai_mcp_proxy" "tools" {
   for_each = local.on.agents ? local.mcp_tools : {}
 
-  route = { id = each.value.route }
+  control_plane_id = local.cp_id
+  route            = { id = each.value.route }
   config = {
     mode = "conversion-only"
     tools = [{
-      name         = each.key
-      description  = each.value.description
-      method       = local.spec_operations[each.key].method
-      path         = local.spec_operations[each.key].path
-      parameters   = [for k in each.value.params : jsonencode(local.p[k])]
+      name        = each.key
+      description = each.value.description
+      method      = local.spec_operations[each.key].method
+      path        = local.spec_operations[each.key].path
+      # Konnect models parameters as objects with a type only; constraints live in the descriptions above.
+      parameters = [for k in each.value.params : {
+        name        = local.p[k].name
+        in          = local.p[k].in
+        required    = local.p[k].required
+        description = local.p[k].description
+        schema      = { type = local.p[k].schema.type }
+      }]
       request_body = each.value.body
       annotations  = merge(each.value.hints, { title = replace(each.key, "_", " ") })
     }]
@@ -142,33 +150,36 @@ resource "kong-gateway_plugin_ai_mcp_proxy" "tools" {
 }
 
 # ---- One MCP server for agents at /mcp ------------------------------------------------
-resource "kong-gateway_service" "mcp" {
+resource "konnect_gateway_service" "mcp" {
   count = local.on.agents ? 1 : 0
 
-  name     = "mcp"
-  protocol = local.svc.plugin.protocol
-  host     = local.svc.plugin.host
-  port     = local.svc.plugin.port
-  path     = local.svc.plugin.path
-  tags     = local.tags
+  control_plane_id = local.cp_id
+  name             = "mcp"
+  protocol         = local.svc.plugin.protocol
+  host             = local.svc.plugin.host
+  port             = local.svc.plugin.port
+  path             = local.svc.plugin.path
+  tags             = local.tags
 }
 
-resource "kong-gateway_route" "mcp" {
+resource "konnect_gateway_route" "mcp" {
   count = local.on.agents ? 1 : 0
 
-  name       = "mcp"
-  paths      = ["/mcp"]
-  strip_path = false
-  protocols  = ["http", "https"]
-  service    = { id = kong-gateway_service.mcp[0].id }
-  tags       = local.tags
+  control_plane_id = local.cp_id
+  name             = "mcp"
+  paths            = ["/mcp"]
+  strip_path       = false
+  protocols        = ["http", "https"]
+  service          = { id = konnect_gateway_service.mcp[0].id }
+  tags             = local.tags
 }
 
 # OAuth for MCP clients (protected resource metadata at /mcp/.well-known/oauth-protected-resource → Keycloak).
-resource "kong-gateway_plugin_ai_mcp_oauth2" "mcp" {
+resource "konnect_gateway_plugin_ai_mcp_oauth2" "mcp" {
   count = local.on.agents ? 1 : 0
 
-  route = { id = kong-gateway_route.mcp[0].id }
+  control_plane_id = local.cp_id
+  route            = { id = konnect_gateway_route.mcp[0].id }
   config = {
     resource                             = "${var.public_url}/mcp"
     authorization_servers                = [local.issuer_public]
@@ -178,14 +189,19 @@ resource "kong-gateway_plugin_ai_mcp_oauth2" "mcp" {
     consumer_groups_optional             = false
     passthrough_credentials              = true # the token travels on to the REST routes, which validate it again
     insecure_relaxed_audience_validation = var.mcp_relaxed_audience
+    # Billing (act 6): the agent's client maps to its billed consumer.
+    consumer_claim    = [var.identity_claims.client_id]
+    consumer_by       = ["username"]
+    consumer_optional = true
   }
   tags = local.tags
 }
 
-resource "kong-gateway_plugin_ai_mcp_proxy" "listener" {
+resource "konnect_gateway_plugin_ai_mcp_proxy" "listener" {
   count = local.on.agents ? 1 : 0
 
-  route = { id = kong-gateway_route.mcp[0].id }
+  control_plane_id = local.cp_id
+  route            = { id = konnect_gateway_route.mcp[0].id }
   config = {
     mode = "listener"
     server = {
@@ -201,10 +217,11 @@ resource "kong-gateway_plugin_ai_mcp_proxy" "listener" {
   tags = local.tags
 }
 
-resource "kong-gateway_plugin_rate_limiting_advanced" "mcp" {
+resource "konnect_gateway_plugin_rate_limiting_advanced" "mcp" {
   count = local.on.agents ? 1 : 0
 
-  route = { id = kong-gateway_route.mcp[0].id }
+  control_plane_id = local.cp_id
+  route            = { id = konnect_gateway_route.mcp[0].id }
   config = {
     limit       = [var.mcp_requests_per_minute]
     window_size = [60]
@@ -219,35 +236,38 @@ resource "kong-gateway_plugin_rate_limiting_advanced" "mcp" {
 }
 
 # ---- The agent's brain: OpenAI-compatible endpoint for the MCP client app -------------
-resource "kong-gateway_route" "ai_v1" {
+resource "konnect_gateway_route" "ai_v1" {
   count = local.on.agents ? 1 : 0
 
-  name       = "ai-openai-compatible"
-  paths      = ["/ai/v1/chat/completions"]
-  methods    = ["POST"]
-  strip_path = true
-  protocols  = ["http", "https"]
-  service    = { id = kong-gateway_service.ai[0].id }
-  tags       = local.tags
+  control_plane_id = local.cp_id
+  name             = "ai-openai-compatible"
+  paths            = ["/ai/v1/chat/completions"]
+  methods          = ["POST"]
+  strip_path       = true
+  protocols        = ["http", "https"]
+  service          = { id = konnect_gateway_service.ai[0].id }
+  tags             = local.tags
 }
 
-resource "kong-gateway_route" "ai_v1_models" {
+resource "konnect_gateway_route" "ai_v1_models" {
   count = local.on.agents ? 1 : 0
 
-  name       = "ai-openai-compatible-models"
-  paths      = ["/ai/v1/models"]
-  methods    = ["GET"]
-  strip_path = true
-  protocols  = ["http", "https"]
-  service    = { id = kong-gateway_service.ai[0].id }
-  tags       = local.tags
+  control_plane_id = local.cp_id
+  name             = "ai-openai-compatible-models"
+  paths            = ["/ai/v1/models"]
+  methods          = ["GET"]
+  strip_path       = true
+  protocols        = ["http", "https"]
+  service          = { id = konnect_gateway_service.ai[0].id }
+  tags             = local.tags
 }
 
 # Clients list models before chatting; there is exactly one, and Kong decides what it really is.
-resource "kong-gateway_plugin_request_termination" "ai_v1_models" {
+resource "konnect_gateway_plugin_request_termination" "ai_v1_models" {
   count = local.on.agents ? 1 : 0
 
-  route = { id = kong-gateway_route.ai_v1_models[0].id }
+  control_plane_id = local.cp_id
+  route            = { id = konnect_gateway_route.ai_v1_models[0].id }
   config = {
     status_code  = 200
     content_type = "application/json"
@@ -259,17 +279,13 @@ resource "kong-gateway_plugin_request_termination" "ai_v1_models" {
   tags = local.tags
 }
 
-resource "kong-gateway_consumer" "mcp_client" {
+# The agent's LLM calls authenticate with an API key on the same billed consumer its tool calls map to (act 6),
+# so one customer in Konnect sees both its tool usage and its tokens.
+resource "konnect_gateway_key_auth" "mcp_client" {
   count = local.on.agents ? 1 : 0
 
-  username = "mcp-client-app"
-  tags     = local.tags
-}
-
-resource "kong-gateway_key_auth" "mcp_client" {
-  count = local.on.agents ? 1 : 0
-
-  consumer_id = kong-gateway_consumer.mcp_client[0].id
+  control_plane_id = local.cp_id
+  consumer_id      = konnect_gateway_consumer.billed[var.agent_client_id].id
   # OpenAI-style clients send "Authorization: Bearer <key>", and key-auth compares the whole header value.
   key  = "Bearer ${coalesce(var.mcp_client_api_key, "unset")}" # the precondition below rejects "unset"
   tags = local.tags
@@ -277,23 +293,25 @@ resource "kong-gateway_key_auth" "mcp_client" {
   lifecycle {
     precondition {
       condition     = var.mcp_client_api_key != null
-      error_message = "Set mcp_client_api_key (e.g. TF_VAR_mcp_client_api_key) before act 6."
+      error_message = "Set mcp_client_api_key (e.g. TF_VAR_mcp_client_api_key) before act 7."
     }
   }
 }
 
 # The MCP client app is on the Premium plan, so its LLM usage gets the Premium token budget.
-resource "kong-gateway_consumer_group_member" "mcp_client" {
+resource "konnect_gateway_consumer_group_member" "mcp_client" {
   count = local.on.agents ? 1 : 0
 
-  consumer_group_id = kong-gateway_consumer_group.tier["partner-premium"].id
-  consumer_id       = kong-gateway_consumer.mcp_client[0].id
+  control_plane_id  = local.cp_id
+  consumer_group_id = konnect_gateway_consumer_group.tier["partner-premium"].id
+  consumer_id       = konnect_gateway_consumer.billed[var.agent_client_id].id
 }
 
-resource "kong-gateway_plugin_key_auth" "ai_v1" {
+resource "konnect_gateway_plugin_key_auth" "ai_v1" {
   count = local.on.agents ? 1 : 0
 
-  route = { id = kong-gateway_route.ai_v1[0].id }
+  control_plane_id = local.cp_id
+  route            = { id = konnect_gateway_route.ai_v1[0].id }
   config = {
     key_names        = ["Authorization"]
     hide_credentials = true
@@ -301,10 +319,11 @@ resource "kong-gateway_plugin_key_auth" "ai_v1" {
   tags = local.tags
 }
 
-resource "kong-gateway_plugin_ai_proxy_advanced" "ai_v1" {
+resource "konnect_gateway_plugin_ai_proxy_advanced" "ai_v1" {
   count = local.on.agents ? 1 : 0
 
-  route = { id = kong-gateway_route.ai_v1[0].id }
+  control_plane_id = local.cp_id
+  route            = { id = konnect_gateway_route.ai_v1[0].id }
   config = {
     balancer = local.ai_failover
     # Same providers as /ai/chat; the client asks for "tripnest-assistant", Kong maps it.

@@ -8,26 +8,29 @@
 # =======================================================================================
 
 # ---- Plans -----------------------------------------------------------------------------
-resource "kong-gateway_consumer_group" "tier" {
+resource "konnect_gateway_consumer_group" "tier" {
   for_each = local.on.identity ? var.tiers : {}
 
-  name = each.key
-  tags = local.tags
+  control_plane_id = local.cp_id
+  name             = each.key
+  tags             = local.tags
 }
 
 # Callers without a token still browse flights and hotels, as this consumer.
-resource "kong-gateway_consumer" "anonymous" {
+resource "konnect_gateway_consumer" "anonymous" {
   count = local.on.identity ? 1 : 0
 
-  username = "anonymous"
-  tags     = local.tags
+  control_plane_id = local.cp_id
+  username         = "anonymous"
+  tags             = local.tags
 }
 
 # ---- Never trust identity headers from outside ----------------------------------------
 # Runs before openid-connect, so clients cannot forge X-User-Id and friends; only Kong sets them, from the token.
-resource "kong-gateway_plugin_request_transformer" "strip_identity_headers" {
+resource "konnect_gateway_plugin_request_transformer" "strip_identity_headers" {
   count = local.on.identity ? 1 : 0
 
+  control_plane_id = local.cp_id
   config = {
     remove = { headers = local.identity_header_names }
   }
@@ -55,31 +58,39 @@ locals {
     # Identity the services trust (see apps/backend/common/tripnest_common/identity.py).
     upstream_headers_claims = local.identity_header_claims
     upstream_headers_names  = local.identity_header_names
+
+    # Act 6: billed clients (partners, the agent) map to their Kong consumer so usage is metered per customer.
+    # Everyone else (travelers) carries on without a consumer.
+    consumer_claims   = local.on.billing ? [[var.identity_claims.client_id]] : null
+    consumer_by       = local.on.billing ? ["username"] : null
+    consumer_optional = local.on.billing ? true : null
   }
 
   # The generated API services, so every operation is covered. Search stays open to anonymous callers.
   oidc_bearer_services = local.on.identity ? {
-    flights  = { id = kong-gateway_service.flights.id, anonymous = true }
-    hotels   = { id = kong-gateway_service.hotels.id, anonymous = true }
-    bookings = { id = kong-gateway_service.bookings.id, anonymous = false }
+    flights  = { id = konnect_gateway_service.flights.id, anonymous = true }
+    hotels   = { id = konnect_gateway_service.hotels.id, anonymous = true }
+    bookings = { id = konnect_gateway_service.bookings.id, anonymous = false }
   } : {}
 }
 
-resource "kong-gateway_plugin_openid_connect" "bearer" {
+resource "konnect_gateway_plugin_openid_connect" "bearer" {
   for_each = local.oidc_bearer_services
 
-  service = { id = each.value.id }
+  control_plane_id = local.cp_id
+  service          = { id = each.value.id }
   config = merge(local.oidc_bearer, {
-    anonymous = each.value.anonymous ? kong-gateway_consumer.anonymous[0].id : null
+    anonymous = each.value.anonymous ? konnect_gateway_consumer.anonymous[0].id : null
   })
   tags = local.tags
 }
 
 # ---- Who may book: travelers and Premium partners -------------------------------------
-resource "kong-gateway_plugin_acl" "bookings" {
+resource "konnect_gateway_plugin_acl" "bookings" {
   count = local.on.identity ? 1 : 0
 
-  service = { id = kong-gateway_service.bookings.id }
+  control_plane_id = local.cp_id
+  service          = { id = konnect_gateway_service.bookings.id }
   config = {
     allow                           = ["travelers", "partner-premium"]
     always_use_authenticated_groups = true
@@ -89,7 +100,7 @@ resource "kong-gateway_plugin_acl" "bookings" {
 }
 
 # ---- Plan limits on search (override the anonymous per-IP limit) ----------------------
-resource "kong-gateway_plugin_rate_limiting_advanced" "search_tier" {
+resource "konnect_gateway_plugin_rate_limiting_advanced" "search_tier" {
   for_each = local.on.identity ? {
     for pair in setproduct(keys(local.search_services), keys(var.tiers)) : "${pair[0]}/${pair[1]}" => {
       service = local.search_services[pair[0]]
@@ -97,8 +108,9 @@ resource "kong-gateway_plugin_rate_limiting_advanced" "search_tier" {
     }
   } : {}
 
-  service        = { id = each.value.service }
-  consumer_group = { id = kong-gateway_consumer_group.tier[each.value.tier].id }
+  control_plane_id = local.cp_id
+  service          = { id = each.value.service }
+  consumer_group   = { id = konnect_gateway_consumer_group.tier[each.value.tier].id }
   config = {
     limit               = [var.tiers[each.value.tier].requests_per_minute]
     window_size         = [60]
@@ -115,10 +127,11 @@ resource "kong-gateway_plugin_rate_limiting_advanced" "search_tier" {
 }
 
 # ---- Reject bad bookings at the edge, against the service's own OpenAPI spec ----------
-resource "kong-gateway_plugin_oas_validation" "bookings" {
+resource "konnect_gateway_plugin_oas_validation" "bookings" {
   count = local.on.identity ? 1 : 0
 
-  service = { id = kong-gateway_service.bookings.id }
+  control_plane_id = local.cp_id
+  service          = { id = konnect_gateway_service.bookings.id }
   config = {
     api_spec                       = file("${path.module}/specs/bookings.json") # the same spec the routes are generated from
     validate_request_body          = true
@@ -133,40 +146,17 @@ resource "kong-gateway_plugin_oas_validation" "bookings" {
   tags = local.tags
 }
 
-# ---- Keycloak login pages, served through the gateway ---------------------------------
-resource "kong-gateway_service" "keycloak" {
-  count = local.on.identity ? 1 : 0
-
-  name     = "keycloak"
-  protocol = local.svc.keycloak.protocol
-  host     = local.svc.keycloak.host
-  port     = local.svc.keycloak.port
-  path     = local.svc.keycloak.path
-  tags     = local.tags
-}
-
-resource "kong-gateway_route" "keycloak" {
-  count = local.on.identity ? 1 : 0
-
-  name          = "keycloak"
-  paths         = ["/auth"]
-  strip_path    = true
-  preserve_host = true
-  protocols     = ["http", "https"]
-  service       = { id = kong-gateway_service.keycloak[0].id }
-  tags          = local.tags
-}
-
 # ---- Developer portal: Swagger UI behind a Keycloak login ----------------------------
-resource "kong-gateway_service" "developers" {
+resource "konnect_gateway_service" "developers" {
   count = local.on.identity ? 1 : 0
 
-  name     = "developers"
-  protocol = local.svc.developers.protocol
-  host     = local.svc.developers.host
-  port     = local.svc.developers.port
-  path     = local.svc.developers.path
-  tags     = local.tags
+  control_plane_id = local.cp_id
+  name             = "developers"
+  protocol         = local.svc.developers.protocol
+  host             = local.svc.developers.host
+  port             = local.svc.developers.port
+  path             = local.svc.developers.path
+  tags             = local.tags
 }
 
 locals {
@@ -190,22 +180,24 @@ locals {
   } : {}
 }
 
-resource "kong-gateway_route" "developers" {
+resource "konnect_gateway_route" "developers" {
   for_each = local.developer_routes
 
-  name       = "developers-${each.key}"
-  paths      = each.value.paths
-  methods    = each.value.methods
-  strip_path = false
-  protocols  = ["http", "https"]
-  service    = { id = kong-gateway_service.developers[0].id }
-  tags       = local.tags
+  control_plane_id = local.cp_id
+  name             = "developers-${each.key}"
+  paths            = each.value.paths
+  methods          = each.value.methods
+  strip_path       = false
+  protocols        = ["http", "https"]
+  service          = { id = konnect_gateway_service.developers[0].id }
+  tags             = local.tags
 }
 
-resource "kong-gateway_plugin_openid_connect" "developers" {
+resource "konnect_gateway_plugin_openid_connect" "developers" {
   for_each = local.developer_routes
 
-  route = { id = kong-gateway_route.developers[each.key].id }
+  control_plane_id = local.cp_id
+  route            = { id = konnect_gateway_route.developers[each.key].id }
   config = {
     issuer          = local.oidc_discovery
     issuers_allowed = [local.issuer_public, local.issuer_internal]
@@ -235,10 +227,11 @@ resource "kong-gateway_plugin_openid_connect" "developers" {
   tags = local.tags
 }
 
-resource "kong-gateway_plugin_acl" "developers" {
+resource "konnect_gateway_plugin_acl" "developers" {
   for_each = local.developer_routes
 
-  route = { id = kong-gateway_route.developers[each.key].id }
+  control_plane_id = local.cp_id
+  route            = { id = konnect_gateway_route.developers[each.key].id }
   config = {
     allow                           = each.value.allow
     always_use_authenticated_groups = true

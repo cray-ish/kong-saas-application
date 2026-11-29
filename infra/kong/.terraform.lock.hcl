@@ -1,17 +1,17 @@
 # This file is maintained automatically by "terraform init".
 # Manual edits may be lost in future updates.
 
-provider "registry.terraform.io/kong/kong-gateway" {
-  version     = "1.4.1"
-  constraints = "~> 1.4.1"
+provider "registry.terraform.io/kong/konnect" {
+  version     = "3.28.0"
+  constraints = "~> 3.28.0"
   hashes = [
-    "h1:Vt1St1QRl6pQgJ3vRWoADwHFXq9LeCGW0TK7yG0LBAM=",
-    "zh:02ff326ade660a3660d9e2fafc82835a51c3c86c6546e833ffec6833b33e5325",
-    "zh:46364fc964f4765bc9c2b50a191d9b78ecb32caaa4b701ab43e82dc9f4d9068d",
-    "zh:5460272c9fc32cf89d5fcc9eadcac4229164a010c88a9c2d9914a9abec98c99c",
-    "zh:54982e8e25bebd75dbce16d337ba71631b4a52d68b252ca482b4eaa2ebe1d424",
+    "h1:smLerumijWXf/DiUoGO7qhOrag7Q2rR0ThyGoM4Su+s=",
+    "zh:27cf7d0e033e2a2352e47207ccec61ce30f4a0956e6c7e9c42f69711ece809c8",
+    "zh:2f5fe9485a0bd85df587b02201971f9b6a941b6b95e9110e7ebc3461ec82fc2c",
+    "zh:838bb964db37bdc958e8c47a9098735c2b337f489025ad505baee47799c7fcef",
     "zh:890df766e9b839623b1f0437355032a3c006226a6c200cd911e15ee1a9014e9f",
-    "zh:cbefb5bf687bce37470cc6acca4039579416fa34149902df386cb95f9a7c8810",
-    "zh:f42c6cfa8af5fa223b07cd8ed65dc71c48eab59392f261608e3fcc3705afcfc3",
+    "zh:c1e1a811735d25b68c350e4633d1e8ba3141f7e49e7da05b92e369e566f3b76e",
+    "zh:df13c874a28f2bb78677bf7cabdefdaaa01bdfa525ddc75f720793ae3b1f7295",
+    "zh:e964ced012997c3d47c71b0d7d11b13da4a239f02457b1bb8904b8425d3f9e0c",
   ]
 }

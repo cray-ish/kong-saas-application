@@ -6,10 +6,11 @@
 # =======================================================================================
 
 # ---- Resilience: three providers, tried in order (priority balancer) ------------------
-resource "kong-gateway_plugin_ai_proxy_advanced" "chat" {
+resource "konnect_gateway_plugin_ai_proxy_advanced" "chat" {
   count = local.on.ai_governance ? 1 : 0
 
-  route = { id = kong-gateway_route.ai_chat[0].id }
+  control_plane_id = local.cp_id
+  route            = { id = konnect_gateway_route.ai_chat[0].id }
   config = {
     balancer = local.ai_failover
     targets  = local.llm_targets
@@ -18,10 +19,11 @@ resource "kong-gateway_plugin_ai_proxy_advanced" "chat" {
 }
 
 # ---- Security: block jailbreaks by pattern ...
-resource "kong-gateway_plugin_ai_prompt_guard" "assistant" {
+resource "konnect_gateway_plugin_ai_prompt_guard" "assistant" {
   for_each = local.on.ai_governance ? local.ai_routes : {}
 
-  route = { id = each.value }
+  control_plane_id = local.cp_id
+  route            = { id = each.value }
   config = {
     deny_patterns                  = var.prompt_deny_patterns
     allow_all_conversation_history = false
@@ -31,10 +33,11 @@ resource "kong-gateway_plugin_ai_prompt_guard" "assistant" {
 }
 
 # ... and by meaning, however the prompt is worded.
-resource "kong-gateway_plugin_ai_semantic_prompt_guard" "assistant" {
+resource "konnect_gateway_plugin_ai_semantic_prompt_guard" "assistant" {
   for_each = local.on.ai_governance ? local.ai_routes : {}
 
-  route = { id = each.value }
+  control_plane_id = local.cp_id
+  route            = { id = each.value }
   config = {
     embeddings = local.embeddings
     vectordb   = local.vectordb
@@ -47,10 +50,11 @@ resource "kong-gateway_plugin_ai_semantic_prompt_guard" "assistant" {
 }
 
 # ---- Privacy: PII never reaches an LLM provider ---------------------------------------
-resource "kong-gateway_plugin_ai_sanitizer" "assistant" {
+resource "konnect_gateway_plugin_ai_sanitizer" "assistant" {
   for_each = local.on.ai_governance ? local.ai_routes : {}
 
-  route = { id = each.value }
+  control_plane_id = local.cp_id
+  route            = { id = each.value }
   config = {
     host                         = var.pii_service.host
     port                         = var.pii_service.port
@@ -66,10 +70,11 @@ resource "kong-gateway_plugin_ai_sanitizer" "assistant" {
 }
 
 # ---- Cost: token budgets per plan (Keycloak group → consumer group) -------------------
-resource "kong-gateway_plugin_ai_rate_limiting_advanced" "assistant" {
+resource "konnect_gateway_plugin_ai_rate_limiting_advanced" "assistant" {
   for_each = local.on.ai_governance ? local.ai_routes : {}
 
-  route = { id = each.value }
+  control_plane_id = local.cp_id
+  route            = { id = each.value }
   config = {
     strategy             = "redis"
     sync_rate            = 0
@@ -104,10 +109,11 @@ resource "kong-gateway_plugin_ai_rate_limiting_advanced" "assistant" {
 
 # ---- Cost + speed: answer reworded repeat questions from the cache --------------------
 # Chat route only: in an agent's tool-calling loop the last message is a tool result, and a cache hit would be wrong.
-resource "kong-gateway_plugin_ai_semantic_cache" "assistant" {
+resource "konnect_gateway_plugin_ai_semantic_cache" "assistant" {
   count = local.on.ai_governance ? 1 : 0
 
-  route = { id = kong-gateway_route.ai_chat[0].id }
+  control_plane_id = local.cp_id
+  route            = { id = konnect_gateway_route.ai_chat[0].id }
   config = {
     embeddings               = local.embeddings
     vectordb                 = local.vectordb

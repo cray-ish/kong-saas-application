@@ -29,6 +29,16 @@ export const hotelsApi = {
   cities: () => api.get<City[]>("/api/hotels/cities"),
 };
 
+/** OpenAI-style chat completion, as returned by Kong's AI Gateway whatever the provider behind it. */
+export interface ChatCompletion {
+  choices?: { message?: { content?: string } }[];
+}
+
+export const aiApi = {
+  // Kong holds the provider keys, adds the assistant's instructions and picks the model; the app sends no model.
+  chat: (messages: { role: string; content: string }[]) => api.post<ChatCompletion>("/ai/chat", { messages }),
+};
+
 export const bookingsApi = {
   create: (body: BookingRequest) => api.post<Booking>("/api/bookings", body),
   list: () => api.get<Page<Booking>>("/api/bookings", { limit: 50 }),

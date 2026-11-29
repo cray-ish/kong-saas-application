@@ -87,6 +87,32 @@ small { display: block; color: var(--muted); font-size: 0.85rem; }
   display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: flex-end;
   background: var(--surface); padding: 1rem; border-radius: var(--radius); box-shadow: var(--shadow); border: 1px solid var(--line);
 }
+.search__or { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; margin: 0.9rem 0 0.6rem; }
+
+/* Smart search: describe the trip, Nest fills the form */
+.smart {
+  background: var(--surface); padding: 1rem; border-radius: var(--radius); box-shadow: var(--shadow);
+  border: 1px solid var(--accent); display: flex; flex-direction: column; gap: 0.5rem;
+}
+.smart__label { font-size: 0.78rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.smart__badge { background: var(--accent-soft); color: var(--accent); border-radius: 6px; padding: 0.05rem 0.4rem; margin-left: 0.3rem; font-size: 0.7rem; }
+.smart__row { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+.smart__row input { flex: 1 1 280px; }
+.smart__status { min-height: 1.4rem; font-size: 0.9rem; }
+.smart__status p { margin: 0; }
+.smart__examples { color: var(--muted); display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.smart__example {
+  font: inherit; font-size: 0.85rem; color: var(--accent); background: var(--accent-soft); border: 0;
+  border-radius: 999px; padding: 0.15rem 0.65rem; cursor: pointer;
+}
+.smart__understood em { color: var(--muted); }
+.smart__error { color: var(--danger); }
+.filters { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: -0.25rem 0 0.75rem; }
+.filter-tag {
+  font: inherit; font-size: 0.85rem; background: var(--accent-soft); color: var(--accent); border: 0;
+  border-radius: 999px; padding: 0.25rem 0.75rem; cursor: pointer;
+}
+.filter-tag span { margin-left: 0.25rem; font-weight: 700; }
 .field { display: flex; flex-direction: column; gap: 0.3rem; flex: 1 1 160px; position: relative; }
 .field--narrow { flex: 0 1 110px; }
 .field--wide { grid-column: 1 / -1; }

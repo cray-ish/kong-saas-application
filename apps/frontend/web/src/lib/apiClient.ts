@@ -16,7 +16,7 @@ export class ApiError extends Error {
   }
 }
 
-type HeaderProvider = () => Record<string, string>;
+type HeaderProvider = () => Record<string, string> | Promise<Record<string, string>>; // async: may refresh a token
 let authHeaders: HeaderProvider = () => ({});
 
 /** Registered by the AuthProvider so requests carry the current identity. */
@@ -42,7 +42,7 @@ async function request<T>(method: string, path: string, options: { query?: Query
     headers: {
       Accept: "application/json",
       ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
-      ...authHeaders(),
+      ...(await authHeaders()),
     },
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });

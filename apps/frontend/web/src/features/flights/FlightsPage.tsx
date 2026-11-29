@@ -3,9 +3,10 @@ import { useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { flightsApi, type FlightSearch } from "../../api/endpoints";
-import type { Fare, Flight } from "../../api/types";
+import type { Fare, FareClass, Flight } from "../../api/types";
 import { EmptyState, ErrorBanner, Spinner } from "../../components/Feedback";
-import { addDays, isoDateIn, prettyDate, today } from "../../lib/format";
+import { addDays, fareLabel, isoDateIn, money, prettyDate, today } from "../../lib/format";
+import { SmartSearch, type ResolvedTrip } from "../smartsearch/SmartSearch";
 import { useTrip } from "../trip/TripContext";
 import { AirportField } from "./AirportField";
 import { FlightCard } from "./FlightCard";
@@ -16,9 +17,15 @@ const SORTS = [
   { value: "duration", label: "Fastest" },
 ] as const;
 
-/** The search lives in the URL, so results can be shared and survive reloads. */
-function useFlightSearchParams(): [FlightSearch | null, (s: FlightSearch) => void] {
+const FARE_CLASSES: FareClass[] = ["ECONOMY", "PREMIUM_ECONOMY", "BUSINESS"];
+
+/**
+ * The search lives in the URL, so results can be shared and survive reloads. The budget (from smart search) is a
+ * page-side filter: the flights API has no price filter.
+ */
+function useFlightSearchParams(): [FlightSearch | null, number | null, (s: FlightSearch, budget?: number | null) => void] {
   const [params, setParams] = useSearchParams();
+  const fareClass = params.get("fare_class") as FareClass | null;
   const search: FlightSearch | null =
     params.get("origin") && params.get("destination") && params.get("date")
       ? {
@@ -27,18 +34,35 @@ function useFlightSearchParams(): [FlightSearch | null, (s: FlightSearch) => voi
           date: params.get("date")!,
           passengers: Number(params.get("passengers") ?? 1),
           sort: (params.get("sort") as FlightSearch["sort"]) ?? "price",
+          fare_class: fareClass && FARE_CLASSES.includes(fareClass) ? fareClass : undefined,
         }
       : null;
-  const update = (s: FlightSearch) =>
-    setParams({ origin: s.origin, destination: s.destination, date: s.date, passengers: String(s.passengers), sort: s.sort ?? "price" });
-  return [search, update];
+  const budget = Number(params.get("budget")) > 0 ? Number(params.get("budget")) : null;
+  const update = (s: FlightSearch, nextBudget: number | null = null) =>
+    setParams({
+      origin: s.origin,
+      destination: s.destination,
+      date: s.date,
+      passengers: String(s.passengers),
+      sort: s.sort ?? "price",
+      ...(s.fare_class ? { fare_class: s.fare_class } : {}),
+      ...(nextBudget ? { budget: String(nextBudget) } : {}),
+    });
+  return [search, budget, update];
+}
+
+/** Price per traveler in the requested fare class, or the cheapest one. */
+function priceFor(flight: Flight, fareClass?: FareClass): number {
+  const fares = fareClass ? flight.fares.filter((f) => f.fare_class === fareClass) : flight.fares;
+  return Math.min(...fares.map((f) => Number(f.price)));
 }
 
 export function FlightsPage() {
-  const [search, setSearch] = useFlightSearchParams();
+  const [search, budget, setSearch] = useFlightSearchParams();
   const [form, setForm] = useState<FlightSearch>(
     search ?? { origin: "DAC", destination: "DXB", date: addDays(today(), 7), passengers: 1, sort: "price" },
   );
+  const [fieldsVersion, setFieldsVersion] = useState(0); // remounts the airport fields when smart search fills them
   const trip = useTrip();
   const navigate = useNavigate();
 
@@ -47,10 +71,25 @@ export function FlightsPage() {
     queryFn: () => flightsApi.search(search!),
     enabled: search !== null,
   });
+  const flights = results.data?.items.filter((f) => budget === null || priceFor(f, search?.fare_class) <= budget) ?? [];
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    setSearch(form);
+    setSearch({ ...form, fare_class: undefined }); // the form has no fare-class or budget field: search without them
+  };
+
+  const applyTrip = (t: ResolvedTrip) => {
+    const next: FlightSearch = {
+      origin: t.origin,
+      destination: t.destination,
+      date: t.date ?? form.date,
+      passengers: t.passengers ?? form.passengers,
+      fare_class: t.fareClass ?? undefined,
+      sort: "price",
+    };
+    setForm(next);
+    setFieldsVersion((v) => v + 1);
+    setSearch(next, t.maxPrice);
   };
 
   const choose = (flight: Flight, fare: Fare) => {
@@ -64,9 +103,11 @@ export function FlightsPage() {
       <section className="hero">
         <h1>Where to next?</h1>
         <p>Real airports, live seat availability, one booking for your flight and hotel.</p>
+        <SmartSearch homeAirport={form.origin} onTrip={applyTrip} />
+        <p className="search__or">or search yourself</p>
         <form className="search" onSubmit={submit}>
-          <AirportField label="From" value={form.origin} onChange={(origin) => setForm({ ...form, origin })} />
-          <AirportField label="To" value={form.destination} onChange={(destination) => setForm({ ...form, destination })} />
+          <AirportField key={`from-${fieldsVersion}`} label="From" value={form.origin} onChange={(origin) => setForm({ ...form, origin })} />
+          <AirportField key={`to-${fieldsVersion}`} label="To" value={form.destination} onChange={(destination) => setForm({ ...form, destination })} />
           <div className="field">
             <label htmlFor="date">Depart</label>
             <input id="date" type="date" min={today()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />
@@ -93,23 +134,42 @@ export function FlightsPage() {
             </h2>
             <div className="segmented" role="group" aria-label="Sort">
               {SORTS.map((s) => (
-                <button key={s.value} className={search.sort === s.value ? "active" : ""} onClick={() => setSearch({ ...search, sort: s.value })}>
+                <button key={s.value} className={search.sort === s.value ? "active" : ""} onClick={() => setSearch({ ...search, sort: s.value }, budget)}>
                   {s.label}
                 </button>
               ))}
             </div>
           </div>
+          {(search.fare_class || budget) && (
+            <div className="filters">
+              {search.fare_class && (
+                <button type="button" className="filter-tag" onClick={() => setSearch({ ...search, fare_class: undefined }, budget)}>
+                  {fareLabel[search.fare_class]} only <span aria-label="Remove filter">×</span>
+                </button>
+              )}
+              {budget && (
+                <button type="button" className="filter-tag" onClick={() => setSearch(search, null)}>
+                  Under {money(budget)} per traveler <span aria-label="Remove filter">×</span>
+                </button>
+              )}
+            </div>
+          )}
 
           {results.isPending && <Spinner label="Checking fares with airlines…" />}
           {results.isError && <ErrorBanner error={results.error} />}
           {results.data && results.data.items.length === 0 && (
             <EmptyState title="No flights on this day">Try another date, or another nearby airport.</EmptyState>
           )}
-          {results.data && results.data.items.length > 0 && (
+          {results.data && results.data.items.length > 0 && flights.length === 0 && (
+            <EmptyState title={`Nothing under ${money(budget ?? 0)} on this day`}>Remove the budget, or try another date.</EmptyState>
+          )}
+          {flights.length > 0 && (
             <>
-              <p className="muted">{results.data.total} flights</p>
+              <p className="muted">
+                {budget ? `${flights.length} of ${results.data!.items.length} flights within budget` : `${results.data!.total} flights`}
+              </p>
               <div className="stack">
-                {results.data.items.map((flight) => (
+                {flights.map((flight) => (
                   <FlightCard
                     key={flight.id}
                     flight={flight}

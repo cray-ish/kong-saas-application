@@ -2,7 +2,8 @@
 
 > **Status:** draft for review. Nothing is implemented yet.
 > **Format:** 35-minute live demo with a storyline, for a technical audience.
-> **Scope:** Kong API Gateway + Kong AI Gateway + MCP, all self-hosted (Kong Enterprise trial).
+> **Scope:** Kong API Gateway + Kong AI Gateway + MCP. Gateway, services and identity run on the laptop; Kong's control
+> plane, analytics and billing run in **Konnect** (trial, region `sg`), with Kong as a hybrid data plane.
 
 ---
 
@@ -100,7 +101,7 @@ The services **never handle authentication**: they trust identity headers that K
 | `/mcp` | flights + bookings exposed as MCP tools | OAuth (Keycloak) · ACL `partner-premium` · rate limit |
 | each service's `/docs`, `/openapi.json`, `/internal/*` | — | **never routed** |
 
-Kong Admin API (:8001), Kong Manager (:8002), Grafana and Prometheus are **localhost only**.
+Kong is configured in **Konnect** (Gateway Manager replaces Kong Manager; there's no local Admin API). Grafana and Prometheus are **localhost only**.
 
 ---
 
@@ -108,8 +109,7 @@ Kong Admin API (:8001), Kong Manager (:8002), Grafana and Prometheus are **local
 
 | Container | Purpose | Exposed |
 |---|---|---|
-| `kong` | Kong Gateway Enterprise (proxy, AI Gateway, MCP) | :8000 → tunnel |
-| `kong-db` | Postgres for Kong config | internal |
+| `kong` | Kong Gateway data plane (proxy, AI Gateway, MCP), managed from Konnect | :8000 → tunnel |
 | `keycloak` (+ its DB in `app-db` or embedded) | Identity: realm `tripnest`, imported from JSON | via Kong `/auth` |
 | `app-db` | Postgres: `flights_db`, `hotels_db`, `bookings_db` | internal |
 | `db-migrate` | Alembic migrations + seed (one-shot) | — |
@@ -119,6 +119,7 @@ Kong Admin API (:8001), Kong Manager (:8002), Grafana and Prometheus are **local
 | `pii-service` | Kong AI PII anonymizer (backs `ai-sanitizer`) | internal |
 | `prometheus`, `grafana` | Metrics + live dashboard (incl. AI tokens/cost) | localhost |
 | `tunnel` | Public HTTPS URL for Kong :8000 | outbound only |
+| Konnect Metering & Billing (SaaS) | Receives usage events, prices them against plans, builds invoices (act 6). The one SaaS piece | outbound from Kong |
 | MCP client (see §9) | Real MCP client for the finale | localhost |
 
 **Laptop requirements:** ~16 containers, so plan for **8–10 GB of free RAM** and Docker Compose v2.
@@ -137,14 +138,15 @@ Each beat follows the same pattern: **stakeholder message → break it → apply
 
 | Time | Act | Trigger | Kong features | Aha moment |
 |---|---|---|---|---|
-| 0–3 | **Intro** (slides) | — | — | Meet TripNest, its customers, the architecture |
-| 3–6 | **1. Launch day** | Dev lead: "every team rebuilds the plumbing" | Services/Routes **generated from each team's OpenAPI spec** (`deck file openapi2kong` → `deck file kong2tf` → Terraform), gateway as code reviewed in PRs, Kong Manager, secrets via the env Vault, Prometheus + OpenTelemetry on from day one | Three teams' specs become one front door: one route per operation, from one command |
-| 6–11 | **2. We went viral** | SRE: "a bot is scraping prices and flights-svc is melting" | `bot-detection`, `rate-limiting-advanced` (Redis), `proxy-cache-advanced`, upstream LB + active health checks, `canary` (10% to flights v2) | Scraper blocked by User-Agent · search latency from ~250ms to ~5ms · **kill a flights replica live** and there are zero errors · v2 gets 10% and falls back to v1 if it dies |
-| 11–17 | **3. Identity & partners** | CISO: "bookings is wide open!" + BizDev: "partners want tiers" | Keycloak + `openid-connect` (traveler login + client-credentials), ACL from Keycloak groups, consumer groups with per-tier limits, `oas-validation`, protected `/developers` portal, one booking traced end to end in Jaeger (OpenTelemetry) | The same API call behaves differently for the Free and Premium tokens; the Free developer **can't see the Bookings docs**; moving a partner to Premium in Keycloak changes their limits with no gateway change |
-| 17–21 | **4. We added AI** | Dev lead: "three teams, three LLM SDKs, keys everywhere" | `ai-proxy`, provider switch OpenAI → DeepSeek → Qwen, `ai-prompt-decorator` | Changing the model is a config change; the app keeps running |
-| 21–30 | **5. AI goes wrong** | CISO: "PII is going to LLMs" + CFO: "our AI bill!" | `ai-prompt-guard` / `ai-semantic-prompt-guard`, `ai-sanitizer`, `ai-rate-limiting-advanced` (token budgets per tier), `ai-semantic-cache`, `ai-proxy-advanced` (priority fallback OpenAI → DeepSeek → Qwen), AI metrics | Jailbreak blocked · passport redacted · a reworded question is answered from the cache at $0 · break OpenAI and Qwen answers |
-| 30–34 | **6. Finale: agents** | CEO: "can AI agents book trips through us?" | AI MCP Proxy (REST APIs → MCP tools), OAuth on MCP, the client's LLM calls through the AI Gateway | A real MCP client books a real trip, and **both its tool calls and its LLM calls are governed by Kong** |
-| 34–35 | **Close** (slides) | — | — | "What's in the services vs. what's in Kong" |
+| 0–2 | **Intro** (slides) | — | — | Meet TripNest, its customers, the architecture |
+| 2–5 | **1. Launch day** | Dev lead: "every team rebuilds the plumbing" | Services/Routes **generated from each team's OpenAPI spec** (`deck file openapi2kong` → `deck file kong2tf` → Terraform), gateway as code reviewed in PRs, Konnect Gateway Manager shows the result, secrets via the env Vault, Prometheus + OpenTelemetry on from day one | Three teams' specs become one front door: one route per operation, from one command |
+| 5–9 | **2. We went viral** | SRE: "a bot is scraping prices and flights-svc is melting" | `bot-detection`, `rate-limiting-advanced` (Redis), `proxy-cache-advanced`, upstream LB + active health checks, `canary` (10% to flights v2) | Scraper blocked by User-Agent · search latency from ~250ms to ~5ms · **kill a flights replica live** and there are zero errors · v2 gets 10% and falls back to v1 if it dies |
+| 9–14 | **3. Identity & partners** | CISO: "bookings is wide open!" + BizDev: "partners want tiers" | Keycloak + `openid-connect` (traveler login + client-credentials), ACL from Keycloak groups, consumer groups with per-tier limits, `oas-validation`, protected `/developers` portal, one booking traced end to end in Jaeger (OpenTelemetry) | The same API call behaves differently for the Free and Premium tokens; the Free developer **can't see the Bookings docs**; moving a partner to Premium in Keycloak changes their limits with no gateway change |
+| 14–17 | **4. We added AI** | Dev lead: "Nest, smart search and the support copilot each call their own LLM, keys in three repos" | `ai-proxy` behind one endpoint (`/ai/chat`), provider switch OpenAI → DeepSeek → Qwen, `ai-prompt-decorator` | Live: type *"somewhere warm in December, 2 of us, under $800"* into **smart search** and the form fills itself; switch provider with one variable and both smart search and Nest keep working |
+| 17–24 | **5. AI goes wrong** | CISO: "PII is going to LLMs" + CFO: "our AI bill!" | `ai-prompt-guard` / `ai-semantic-prompt-guard`, `ai-sanitizer`, `ai-rate-limiting-advanced` (token budgets per tier), `ai-semantic-cache`, `ai-proxy-advanced` (priority fallback OpenAI → DeepSeek → Qwen), AI metrics | Jailbreak blocked · passport redacted · a reworded question is answered from the cache at $0 · break OpenAI and Qwen answers |
+| 24–28 | **6. Getting paid** | CFO: "Premium partners use us all day; API revenue is $0" | `metering-and-billing` (every partner API call and LLM token → usage events), partners mapped to Kong consumers, **Konnect Metering & Billing** (meters, plans, prices, invoices); optional `entitlement-enforcement` (3.16+) | Run the partner loop and a few AI questions, then **SkyHigh's meter and draft invoice move in Konnect**; travelers and anonymous search are never billed |
+| 28–33 | **7. Finale: agents** | CEO: "can AI agents book trips through us?" | AI MCP Proxy (REST APIs → MCP tools), OAuth on MCP, the client's LLM calls through the AI Gateway, both metered to the agent's customer | A real MCP client books a real trip, and **both its tool calls and its LLM calls are governed and billed by Kong** |
+| 33–35 | **Close** (slides) | — | — | "What's in the services vs. what's in Kong" |
 
 **Grafana stays on screen throughout the demo**: requests, 429s, p95 latency, upstream health, LLM tokens, LLM cost, cache hit rate.
 
@@ -152,9 +154,9 @@ Each beat follows the same pattern: **stakeholder message → break it → apply
 
 ## 7. Slides (Excalidraw)
 
-**Approach**
-- The source is one `slides.excalidraw` file with **one frame per slide**, which you can keep editing on excalidraw.com
-- `slides/presenter.html` is a small local presenter: it renders each frame full-screen (SVG export), navigates with the arrow keys, uses subtle fade transitions, and has a speaker-notes view on a second window
+**Approach** (built: see `slides/README.md`)
+- The source is one `slides.excalidraw` file with **one frame per slide**, generated by `slides/build.py` and editable on excalidraw.com
+- `slides/presenter.html` plays it offline (`make slides`): build-up steps that draw themselves, fades, speaker-notes window with timer, overview; rough.js and the Excalidraw fonts are vendored
 - The demo terminal and Grafana are separate windows; the slides only frame the story
 
 **Visual direction: "classy hand-drawn"**
@@ -163,7 +165,7 @@ Each beat follows the same pattern: **stakeholder message → break it → apply
 - Diagrams that **build up across slides** (the same architecture drawing gains Kong, then Keycloak, then LLMs, then agents), so the audience watches the system grow
 - Stakeholder triggers drawn as Slack-style hand-drawn message cards
 
-**Slide list (~14)**
+**Slide list (20 as built: each act card is followed by an animated "In motion" scene)**
 1. Title: *"TripNest: one gateway, from APIs to agents"*
 2. Meet TripNest (what it sells, 4 customer types)
 3. The architecture before Kong (every service doing everything: a messy diagram)
@@ -194,10 +196,11 @@ kong-saas-application/
 │       └── developers/              # Swagger UI multi-spec + published specs
 ├── infra/
 │   ├── docker-compose.yml
-│   ├── .env.example                 # license path, LLM keys, PUBLIC_URL (copy to infra/.env)
+│   ├── .env.example                 # Konnect token, LLM keys, secrets (copy to infra/.env)
+│   ├── secrets/                     # data plane key + cert, Konnect endpoints (git-ignored)
 │   ├── db/init/                     # creates 3 DBs + per-service users
 │   ├── keycloak/realm-tripnest.json # realm, clients, groups, users
-│   ├── kong/                        # Terraform (Kong/kong-gateway provider): one file per act, `var.act` = 1…6
+│   ├── kong/                        # Terraform (Kong/konnect provider): control plane + one file per act, `var.act` = 1…7
 │   │   ├── specs/                   # OpenAPI specs exported from the services (make specs)
 │   │   ├── apiops/                  # openapi2kong pipeline + per-API patches (make kong-generate)
 │   │   ├── openapi.generated.tf     # services + routes generated from the specs
@@ -209,8 +212,10 @@ kong-saas-application/
 │   ├── scripts/                     # act2-attack.sh, act2-fix.sh, …
 │   └── triggers/                    # stakeholder message cards
 ├── slides/
-│   ├── slides.excalidraw
-│   └── presenter.html
+│   ├── slides.excalidraw            # the deck (one frame per slide)
+│   ├── build.py                     # generates it (make slides-build)
+│   ├── presenter.html               # offline presenter (make slides)
+│   └── vendor/                      # rough.js + Excalidraw fonts
 └── docs/
     ├── RUN-SHEET.md                 # minute-by-minute script + talking points
     └── TROUBLESHOOTING.md
@@ -222,17 +227,17 @@ kong-saas-application/
 
 | # | Phase | Output | Done when |
 |---|---|---|---|
-| 0 | Verify versions | Latest Kong EE 3.x confirmed; MCP + AI plugin availability and config checked against the docs | Plugin list matches this plan |
-| 1 | Infra skeleton | docker-compose with Kong, both Postgres instances, Redis, Keycloak, Prometheus, Grafana | `make up` → all healthy |
-| 2 | Services | 3 FastAPI services, migrations, real seed data, holds/compensation logic, tests | Booking flow passes end to end directly against the services |
-| 3 | Identity | Keycloak realm import (clients, groups, users), token claims mapped for Kong | Tokens contain `groups`, `sub`, `client_id` |
-| 4 | Kong acts 1–3 | Terraform acts 1–3 (written, plans cleanly for every act): openapi2kong → kong2tf pipeline, routing, traffic, canary, bot detection, OTel, OIDC/ACL/tiers, OAS validation, `/developers` | Each act's break/fix script behaves as expected |
+| 0 | Verify versions | ✅ Kong 3.16.0.3 data plane on Konnect; every plugin available in the Terraform provider schema | Plugin list matches this plan |
+| 1 | Infra skeleton | ✅ Compose: Kong data plane (Konnect), Postgres, Keycloak, Redis Stack, PII service, Jaeger, Prometheus, Grafana, flights v2 | `make up` → all healthy |
+| 2 | Services | ✅ 3 FastAPI services, migrations, real seed data, holds/compensation logic, tests, `X-Service-Version` | Booking flow passes end to end directly against the services |
+| 3 | Identity | ✅ Realm template + per-laptop secrets; `groups`, `traveler_id`, `azp`; public issuer via Kong, internal backchannel; web app signs in with Keycloak (works in every act) | Tokens contain `groups`, `sub`, `client_id` |
+| 4 | Kong acts 1–3 | ✅ Applied and verified live (see infra/kong/README.md). Terraform acts 1–3: openapi2kong → kong2tf pipeline, routing, traffic, canary, bot detection, OTel, OIDC/ACL/tiers, OAS validation, `/developers` | Each act's break/fix script behaves as expected |
 | 5 | Kong acts 4–5 | AI routes, guards, sanitizer + PII service, token limits, semantic cache, fallback | Each AI beat behaves as expected with all 3 providers |
 | 6 | Finale | MCP proxy config, OAuth on `/mcp`, MCP client wired to Kong for both tools and LLM | The client books a real trip |
-| 7 | Front ends | TripNest web UI + developers portal | Login → search → book → chat works in the browser |
+| 7 | Front ends | ✅ TripNest web UI (Keycloak login, smart search) · ⏳ developers portal | Login → search → book → chat works in the browser |
 | 8 | Observability | Grafana dashboard (traffic + AI tokens/cost) | All panels move during the scripts |
 | 9 | Tunnel | Stable public URL; Keycloak/redirects configured for it | Full flow works from a phone over the tunnel |
-| 10 | Slides | `slides.excalidraw` + presenter | Clicks through all 14 slides |
+| 10 | Slides | ✅ `slides.excalidraw` + presenter, 22 slides with animated scenes | Clicks through all slides |
 | 11 | Run sheet + dry run | RUN-SHEET.md, TROUBLESHOOTING.md, full rehearsal from `make reset` | 35 min end to end, twice, without problems |
 
 ---
@@ -246,7 +251,9 @@ kong-saas-application/
 | **The tunnel URL changes → Keycloak issuer/redirects break** | Use a stable tunnel hostname (see decision A) and one `PUBLIC_URL` variable that drives Keycloak + Kong + the front ends |
 | Act state gets messed up live | `make act N=…` restores the exact state (Terraform converges); `make reset` re-seeds the DBs |
 | Laptop resources | Stated RAM requirement; images pulled and warmed up beforehand |
-| Trial license expiry | Check the expiry date against the demo date |
+| Konnect trial expiry | Check the trial's end date against the demo date |
+| Venue internet (Konnect) | Switching acts needs Konnect: phone hotspot as backup; the data plane keeps serving its last config if Konnect is unreachable; recorded backup video |
+| Metering & Billing not in the trial | Kong lists it as a separate purchase: confirm the Konnect trial includes it before rehearsing act 6 |
 | Venue network | Recorded backup video of the full run |
 
 ---

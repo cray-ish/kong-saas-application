@@ -1,0 +1,682 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TripNest × Kong</title>
+<link rel="icon" href="data:,">
+<!--
+  Plays slides.excalidraw (one Excalidraw frame = one slide) fully offline. Start it with `make slides`.
+
+  →  Space  PageDown  click   next step / slide        ←  PageUp  Backspace   back
+  Home / End                  first / last slide       5 Enter                go to slide 5
+  F  fullscreen               S  speaker notes window  O  overview            B  black screen
+  M  animations on / off
+
+  element.customData.step  = build-up step (0 = with the slide)   frame.customData.notes = speaker notes
+  Edit the deck on excalidraw.com and save over slides.excalidraw: this page reloads it within 2 seconds.
+
+  Animations (also element.customData, all optional):
+    until: 2                      hide the element from step 2 on (swap a "problem" for its "fix")
+    pulse: {color, from, until}   glow while the step is in [from, until), e.g. an overloaded service
+    delay: 400                    on a build step, appear this many ms after the step starts (staggering)
+    flow:  {..} or [{..}, ..]     request dots running along a line/arrow while the step is in [from, until):
+           color, every (ms between dots), speed (px/s), size (radius), labels (text carried by each dot),
+           blockX (dots stop at this x), blockRatio (share of dots stopped, default all), badges (["429"],
+           shown where they stop), badgeEvery (a badge every n-th stop), labelSide ("left" to trail the dot), changeAtX + changeTo {color, labels}
+           (dots change as they pass, e.g. a redacted passport). Flows may run right to left.
+-->
+<style>
+  @font-face { font-family: "Excalifont"; src: url(vendor/fonts/Excalifont-Latin.woff2) format("woff2");
+    unicode-range: U+20-7e, U+a0-a3, U+a5-a6, U+a8-ab, U+ad-b1, U+b4, U+b6-b8, U+ba-ff, U+131, U+152-153, U+2bc,
+      U+2c6, U+2da, U+2dc, U+304, U+308, U+2013-2014, U+2018-201a, U+201c-201e, U+2020, U+2022, U+2024-2026, U+2030,
+      U+2039-203a, U+20ac, U+2122, U+2212; }
+  @font-face { font-family: "Excalifont"; src: url(vendor/fonts/Excalifont-LatinExt.woff2) format("woff2");
+    unicode-range: U+100-130, U+132-137, U+139-149, U+14c-151, U+154-17e, U+192, U+1fc-1ff, U+218-21b, U+237,
+      U+1e80-1e85, U+1ef2-1ef3, U+2113; }
+  @font-face { font-family: "Nunito"; font-weight: 400 700; src: url(vendor/fonts/Nunito-Latin.woff2) format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+      U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+  @font-face { font-family: "Nunito"; font-weight: 400 700; src: url(vendor/fonts/Nunito-LatinExt.woff2) format("woff2");
+    unicode-range: U+0100-02AF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0,
+      U+2113, U+2C60-2C7F, U+A720-A7FF; }
+  @font-face { font-family: "Cascadia"; src: url(vendor/fonts/CascadiaCode.woff2) format("woff2"); }
+
+  :root { --bg: #0f1117; --ink: #ece8df; --muted: #8a8f9c; --faint: #3a3f4b; --card: #171a22; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); overflow: hidden;
+    font-family: Nunito, system-ui, sans-serif; }
+  #stage { position: fixed; inset: 0; display: grid; place-items: center; cursor: none; }
+  #stage svg.slide { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 380ms ease; }
+  #stage svg.slide.leaving { opacity: 0; }
+  #stage svg.slide.entering { opacity: 0; }
+  .hidden-step { opacity: 0; }
+  .reveal { transition: opacity 420ms ease; }
+  .draw path { transition: stroke-dashoffset 750ms cubic-bezier(.45, .05, .25, 1); }
+  .pulsing { animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse {
+    0%, 100% { filter: drop-shadow(0 0 4px var(--pulse)); }
+    50% { filter: drop-shadow(0 0 18px var(--pulse)) drop-shadow(0 0 36px var(--pulse)); }
+  }
+  .fx circle { pointer-events: none; }
+  .fx text { font-family: Cascadia, monospace; font-size: 28px; pointer-events: none; }
+  .fx text.lbl { font-size: 19px; }
+  #black { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 300ms; }
+  #black.on { opacity: 1; }
+
+  #overview { position: fixed; inset: 0; background: rgba(10, 11, 15, .96); display: none; overflow: auto;
+    padding: 48px; z-index: 5; cursor: default; }
+  #overview.on { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 24px;
+    align-content: start; }
+  #overview button { all: unset; cursor: pointer; border: 2px solid var(--faint); border-radius: 14px;
+    overflow: hidden; background: var(--bg); position: relative; }
+  #overview button.current { border-color: var(--ink); }
+  #overview button:focus-visible { outline: 3px solid #60a5fa; }
+  #overview svg { display: block; width: 100%; height: auto; }
+  #overview span { position: absolute; left: 10px; bottom: 8px; font: 14px Cascadia, monospace; color: var(--muted);
+    background: rgba(15, 17, 23, .8); padding: 2px 8px; border-radius: 6px; }
+
+  #toast { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%); padding: 10px 18px; z-index: 9;
+    font: 18px Cascadia, monospace; color: var(--ink); background: var(--card); border: 1px solid var(--faint);
+    border-radius: 10px; opacity: 0; transition: opacity 250ms; pointer-events: none; }
+  #toast.on { opacity: 1; }
+  #message { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 32px; }
+  #message.on { display: grid; }
+  #message h1 { font: 64px Excalifont, cursive; margin: 0 0 16px; }
+  #message p { font: 22px Nunito, sans-serif; color: var(--muted); max-width: 46ch; margin: 8px auto; }
+  #message code { font: 20px Cascadia, monospace; color: var(--ink); background: var(--card); padding: 6px 12px;
+    border-radius: 8px; }
+
+  /* ---- speaker notes window (presenter.html?notes) ---- */
+  body.notes { overflow: auto; cursor: default; }
+  body.notes #stage, body.notes #black, body.notes #overview { display: none; }
+  #notes { display: none; }
+  body.notes #notes { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 32px;
+    padding: 32px; min-height: 100%; }
+  #notes h2 { font: 20px Cascadia, monospace; color: var(--muted); margin: 0 0 12px; font-weight: 400; }
+  #notes .title { font: 44px Excalifont, cursive; margin: 0 0 20px; }
+  #notes .text { font: 26px/1.5 Nunito, sans-serif; white-space: pre-wrap; }
+  #notes .preview { border: 2px solid var(--faint); border-radius: 12px; overflow: hidden; background: var(--bg); }
+  #notes .preview svg { display: block; width: 100%; height: auto; }
+  #notes .clock { font: 56px Cascadia, monospace; margin: 16px 0 4px; }
+  #notes .meta { font: 20px Cascadia, monospace; color: var(--muted); }
+  #notes button { font: 18px Cascadia, monospace; color: var(--ink); background: var(--card);
+    border: 1px solid var(--faint); border-radius: 8px; padding: 8px 14px; cursor: pointer; margin: 12px 8px 0 0; }
+  @media (max-width: 800px) { body.notes #notes { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div id="stage" aria-live="polite"></div>
+<div id="black"></div>
+<div id="overview" role="dialog" aria-label="All slides"></div>
+<div id="message"></div>
+<div id="toast" role="status"></div>
+<div id="notes">
+  <section>
+    <h2 id="n-pos">slide</h2>
+    <p class="title" id="n-title"></p>
+    <div class="text" id="n-text"></div>
+  </section>
+  <aside>
+    <h2>next</h2>
+    <div class="preview" id="n-next"></div>
+    <div class="clock" id="n-clock">00:00</div>
+    <div class="meta" id="n-meta"></div>
+    <button id="n-prev" type="button">← back</button><button id="n-fwd" type="button">next →</button>
+    <button id="n-reset" type="button">reset timer</button>
+  </aside>
+</div>
+
+<script src="vendor/rough.js"></script>
+<script>
+"use strict";
+const SRC = "slides.excalidraw";
+const W = 1920, H = 1080, SVGNS = "http://www.w3.org/2000/svg";
+const FONTS = { 1: "Virgil, Excalifont, cursive", 2: "Helvetica, Arial, sans-serif", 3: "Cascadia, monospace",
+  5: "Excalifont, cursive", 6: "Nunito, sans-serif", 7: "'Lilita One', sans-serif", 8: "'Comic Shanns', monospace" };
+const NOTES_MODE = new URLSearchParams(location.search).has("notes");
+const channel = "BroadcastChannel" in window ? new BroadcastChannel("tripnest-slides") : null;
+
+let deck = [];          // [{ frame, elements, steps, name, notes }]
+let pos = { slide: 0, step: 0 };
+let current = null;     // the SVG on stage
+let lastText = "";
+
+// ---------------------------------------------------------------- loading ----------
+async function load() {
+  if (location.protocol === "file:") {
+    return showMessage("Run the presenter through a local server",
+      "Browsers block reading slides.excalidraw from a file:// page. From the repo root run:", "make slides");
+  }
+  try {
+    const res = await fetch(`${SRC}?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    const text = await res.text();
+    if (text === lastText) return;
+    lastText = text;
+    deck = parseDeck(JSON.parse(text));
+    if (!deck.length) return showMessage("No slides yet", "slides.excalidraw has no frames. Run:", "python3 slides/build.py");
+    hideMessage();
+    await document.fonts.ready;
+    pos.slide = Math.min(pos.slide, deck.length - 1);
+    pos.step = Math.min(pos.step, deck[pos.slide].steps);
+    render(false);
+  } catch (err) {
+    if (!deck.length) showMessage("Couldn't load the slides", String(err), "make slides");
+  }
+}
+
+function parseDeck(scene) {
+  const live = scene.elements.filter((e) => !e.isDeleted);
+  const frames = live.filter((e) => e.type === "frame");
+  frames.sort((a, b) => (a.name || "").localeCompare(b.name || "", undefined, { numeric: true }) ||
+    a.y - b.y || a.x - b.x);
+  return frames.map((frame) => {
+    const elements = live.filter((e) => e.frameId === frame.id);
+    const steps = elements.reduce((m, e) => Math.max(m, stepOf(e)), 0);
+    return { frame, elements, steps, name: (frame.name || "").replace(/^\d+\s*/, ""),
+      notes: (frame.customData && frame.customData.notes) || "" };
+  });
+}
+const stepOf = (e) => (e.customData && Number(e.customData.step)) || 0;
+
+// ---------------------------------------------------------------- rendering --------
+function renderSlide(i, { thumb = false } = {}) {
+  const { frame, elements } = deck[i];
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${frame.width || W} ${frame.height || H}`);
+  svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+  svg.classList.add("slide");
+  if (!thumb) svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", deck[i].name);
+  const rc = rough.svg(svg);
+  for (const el of elements) {
+    const g = drawElement(rc, el, frame);
+    if (!g) continue;
+    const cd = el.customData || {};
+    g.dataset.step = stepOf(el);
+    if (cd.until != null) g.dataset.until = cd.until;
+    if (cd.delay) g.dataset.delay = cd.delay;
+    if (cd.pulse) {
+      g.dataset.pulseFrom = cd.pulse.from ?? 0;
+      g.dataset.pulseUntil = cd.pulse.until ?? 1e9;
+      g.style.setProperty("--pulse", cd.pulse.color || "#fb7185");
+    }
+    svg.appendChild(g);
+  }
+  return svg;
+}
+
+function roughOptions(el) {
+  const sw = el.strokeWidth || 1;
+  const o = { seed: el.seed || 1, roughness: el.roughness ?? 1, stroke: el.strokeColor, strokeWidth: sw,
+    bowing: 1, fillWeight: sw / 2, hachureGap: sw * 4, preserveVertices: (el.roughness ?? 1) < 2 };
+  if (el.strokeStyle === "dashed") Object.assign(o, { strokeLineDash: [8, 8 + sw], disableMultiStroke: true });
+  if (el.strokeStyle === "dotted") Object.assign(o, { strokeLineDash: [1.5, 6 + sw], disableMultiStroke: true });
+  if (el.backgroundColor && el.backgroundColor !== "transparent") {
+    o.fill = el.backgroundColor;
+    o.fillStyle = el.fillStyle || "solid";
+  }
+  return o;
+}
+
+function cornerRadius(el) {
+  if (!el.roundness) return 0;
+  const x = Math.min(el.width, el.height);
+  if (el.roundness.type === 3) {
+    const fixed = el.roundness.value ?? 32;
+    return x <= fixed / 0.25 ? x * 0.25 : fixed;
+  }
+  return x * 0.25;
+}
+
+function drawElement(rc, el, frame) {
+  const x = el.x - frame.x, y = el.y - frame.y, w = el.width, h = el.height;
+  let g;
+  switch (el.type) {
+    case "rectangle": {
+      const r = cornerRadius(el);
+      g = r ? rc.path(`M ${r} 0 L ${w - r} 0 Q ${w} 0, ${w} ${r} L ${w} ${h - r} Q ${w} ${h}, ${w - r} ${h} ` +
+                      `L ${r} ${h} Q 0 ${h}, 0 ${h - r} L 0 ${r} Q 0 0, ${r} 0`, roughOptions(el))
+            : rc.rectangle(0, 0, w, h, roughOptions(el));
+      break;
+    }
+    case "diamond":
+      g = rc.polygon([[w / 2, 0], [w, h / 2], [w / 2, h], [0, h / 2]], roughOptions(el));
+      break;
+    case "ellipse":
+      g = rc.ellipse(w / 2, h / 2, w, h, roughOptions(el));
+      break;
+    case "line":
+    case "arrow":
+      g = drawPath(rc, el);
+      break;
+    case "text":
+      g = drawText(el);
+      break;
+    default:
+      return null; // frames, images and freedraw aren't used by this deck
+  }
+  const wrap = document.createElementNS(SVGNS, "g");
+  wrap.setAttribute("transform", `translate(${x} ${y})${el.angle ? ` rotate(${el.angle * 180 / Math.PI} ${w / 2} ${h / 2})` : ""}`);
+  if (el.opacity != null && el.opacity < 100) wrap.setAttribute("opacity", el.opacity / 100);
+  wrap.appendChild(g);
+  return wrap;
+}
+
+function drawPath(rc, el) {
+  const pts = el.points.map(([px, py]) => [px, py]);
+  const o = roughOptions(el);
+  delete o.fill; // open paths are never filled
+  const g = document.createElementNS(SVGNS, "g");
+  g.appendChild(pts.length > 2 && el.roundness ? rc.curve(pts, o) : rc.linearPath(pts, o));
+  const head = (tip, from) => {
+    const [tx, ty] = tip, [fx, fy] = from;
+    const len = Math.hypot(tx - fx, ty - fy) || 1;
+    const size = Math.min(26, len * 0.45), a = Math.atan2(ty - fy, tx - fx), spread = Math.PI / 7;
+    const ho = { ...o, strokeLineDash: undefined, disableMultiStroke: false };
+    for (const s of [spread, -spread]) {
+      g.appendChild(rc.line(tx, ty, tx - size * Math.cos(a + s), ty - size * Math.sin(a + s), ho));
+    }
+  };
+  if (el.endArrowhead) head(pts[pts.length - 1], pts[pts.length - 2]);
+  if (el.startArrowhead) head(pts[0], pts[1]);
+  return g;
+}
+
+function drawText(el) {
+  const t = document.createElementNS(SVGNS, "text");
+  const lh = el.fontSize * (el.lineHeight || 1.25);
+  const anchor = { left: "start", center: "middle", right: "end" }[el.textAlign] || "start";
+  const ax = el.textAlign === "center" ? el.width / 2 : el.textAlign === "right" ? el.width : 0;
+  t.setAttribute("font-family", FONTS[el.fontFamily] || FONTS[6]);
+  t.setAttribute("font-size", el.fontSize);
+  t.setAttribute("fill", el.strokeColor);
+  t.setAttribute("text-anchor", anchor);
+  t.setAttribute("dominant-baseline", "central");
+  t.setAttribute("xml:space", "preserve");
+  (el.text || "").split("\n").forEach((line, i) => {
+    const span = document.createElementNS(SVGNS, "tspan");
+    span.setAttribute("x", ax);
+    span.setAttribute("y", (i + 0.5) * lh);
+    span.textContent = line || " ";
+    t.appendChild(span);
+  });
+  return t;
+}
+
+// ---------------------------------------------------------------- build-up steps ---
+const inRange = (step, from, until) => step >= from && step < until;
+
+function applyStep(svg, step, animate) {
+  for (const g of svg.querySelectorAll(":scope > g[data-step]")) {
+    const until = g.dataset.until != null ? Number(g.dataset.until) : Infinity;
+    const visible = inRange(step, Number(g.dataset.step), until);
+    const wasHidden = g.classList.contains("hidden-step");
+    if (visible && wasHidden && animate) reveal(g);
+    if (!visible && !wasHidden && animate) g.classList.add("reveal"); // fade out
+    g.classList.toggle("hidden-step", !visible);
+    if (g.dataset.pulseFrom != null) {
+      g.classList.toggle("pulsing", !reduceMotion() &&
+        inRange(step, Number(g.dataset.pulseFrom), Number(g.dataset.pulseUntil)));
+    }
+  }
+}
+
+// ---------------------------------------------------------------- live flows -------
+// Request dots running along lines/arrows that carry customData.flow. One loop for the slide on stage.
+const fx = { raf: 0, flows: [], dots: [], badges: [], layer: null, last: 0 };
+
+function startFx(svg, slideIndex) {
+  stopFx();
+  if (reduceMotion()) return;
+  const { frame, elements } = deck[slideIndex];
+  for (const el of elements) {
+    const spec = el.customData && el.customData.flow;
+    if (!spec || !el.points) continue;
+    const pts = el.points.map(([px, py]) => [el.x - frame.x + px, el.y - frame.y + py]);
+    const lens = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]));
+    const total = lens.reduce((a, b) => a + b, 0);
+    const dir = Math.sign(pts[pts.length - 1][0] - pts[0][0]) || 1; // +1 left→right, -1 right→left
+    for (const f of [].concat(spec)) {
+      fx.flows.push({ color: "#ece8df", every: 600, speed: 400, size: 6, from: 0, until: 1e9, badgeEvery: 1,
+        blockRatio: 1, ...f, pts, lens, total, dir, wait: Math.random() * (f.every || 600), blocked: 0 });
+    }
+  }
+  if (!fx.flows.length) return;
+  fx.layer = document.createElementNS(SVGNS, "g");
+  fx.layer.classList.add("fx");
+  svg.appendChild(fx.layer);
+  for (let t = 0; t < 4000; t += 16) fxUpdate(16); // start mid-stream: tracks are already busy when the slide appears
+  fx.last = performance.now();
+  fx.raf = requestAnimationFrame(fxTick);
+}
+
+function stopFx() {
+  cancelAnimationFrame(fx.raf);
+  fx.layer?.remove();
+  Object.assign(fx, { raf: 0, flows: [], dots: [], badges: [], layer: null });
+}
+
+function pointAt(flow, d) {
+  for (let i = 0; i < flow.lens.length; i++) {
+    if (d <= flow.lens[i] || i === flow.lens.length - 1) {
+      const t = Math.min(1, d / (flow.lens[i] || 1)), [ax, ay] = flow.pts[i], [bx, by] = flow.pts[i + 1];
+      return [ax + (bx - ax) * t, ay + (by - ay) * t];
+    }
+    d -= flow.lens[i];
+  }
+  return flow.pts[flow.pts.length - 1];
+}
+
+function fxTick(now) {
+  fxUpdate(Math.min(64, now - fx.last)); // ms; clamped after tab switches
+  fx.last = now;
+  fx.raf = requestAnimationFrame(fxTick);
+}
+
+function fxUpdate(dt) {
+  const step = pos.step;
+  for (const f of fx.flows) {
+    if (!inRange(step, f.from, f.until)) continue;
+    f.wait -= dt;
+    while (f.wait <= 0 && fx.dots.length < 600) {
+      fx.dots.push(spawnDot(f));
+      f.wait += f.every * (0.6 + Math.random() * 0.8);
+    }
+  }
+  fx.dots = fx.dots.filter((dot) => {
+    const { f, g } = dot;
+    if (!inRange(step, f.from, f.until)) { g.remove(); return false; } // its flow ended with this step
+    dot.d += dot.v * dt / 1000;
+    const [x, y] = pointAt(f, dot.d);
+    const past = (gx) => (f.dir > 0 ? x >= gx : x <= gx);
+    if (dot.blocked && past(f.blockX)) {
+      g.remove();
+      if (f.badges && f.badges.length && f.blocked++ % f.badgeEvery === 0) badge(f, x, y);
+      return false;
+    }
+    if (f.changeAtX != null && !dot.changed && past(f.changeAtX)) { // e.g. the passport number is redacted at Kong
+      dot.changed = true;
+      const to = f.changeTo || {};
+      if (to.color) { dot.c.setAttribute("fill", to.color); dot.t?.setAttribute("fill", to.labelColor || to.color); }
+      if (to.labels && dot.t) dot.t.textContent = to.labels[dot.li % to.labels.length];
+    }
+    if (dot.d >= f.total) { g.remove(); return false; }
+    g.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
+    // fade in at the start and out on arrival, so labels don't sit on top of the boxes they reach
+    g.setAttribute("opacity", Math.max(0, Math.min(1, dot.d / 40, (f.total - dot.d) / 110)).toFixed(2));
+    return true;
+  });
+  fx.badges = fx.badges.filter((b) => {
+    b.age += dt;
+    const t = b.age / 900;
+    if (t >= 1) { b.t.remove(); return false; }
+    b.t.setAttribute("y", (b.y - 16 - 46 * t).toFixed(1));
+    b.t.setAttribute("opacity", (1 - t * t).toFixed(2));
+    return true;
+  });
+}
+
+function spawnDot(f) {
+  const g = document.createElementNS(SVGNS, "g");
+  g.setAttribute("transform", `translate(${f.pts[0][0]} ${f.pts[0][1]})`);
+  const c = document.createElementNS(SVGNS, "circle");
+  c.setAttribute("r", f.size);
+  c.setAttribute("fill", f.color);
+  g.appendChild(c);
+  const dot = { f, g, c, d: 0, v: f.speed * (0.85 + Math.random() * 0.3), changed: false,
+    blocked: f.blockX != null && Math.random() < f.blockRatio, li: Math.floor(Math.random() * 1000) };
+  if (f.labels && f.labels.length) { // a request with something to say: a header, a prompt, a tool call
+    const t = document.createElementNS(SVGNS, "text");
+    t.classList.add("lbl");
+    t.textContent = f.labels[dot.li % f.labels.length];
+    const left = f.labelSide === "left"; // keep the label clear of whatever the dot is heading into
+    t.setAttribute("x", left ? -f.size - 8 : f.size + 8);
+    t.setAttribute("y", -f.size - 6);
+    if (left) t.setAttribute("text-anchor", "end");
+    t.setAttribute("fill", f.labelColor || f.color);
+    g.appendChild(t);
+    dot.t = t;
+  }
+  fx.layer.appendChild(g);
+  return dot;
+}
+
+function badge(f, x, y) {
+  const t = document.createElementNS(SVGNS, "text");
+  t.textContent = f.badges[Math.floor(Math.random() * f.badges.length)];
+  t.setAttribute("x", (x - 70 + Math.random() * 40).toFixed(1));
+  t.setAttribute("fill", f.color);
+  fx.layer.appendChild(t);
+  fx.badges.push({ t, y: y + (Math.random() - 0.5) * 40, age: 0 });
+}
+
+function reveal(g) {
+  const delay = reduceMotion() ? 0 : Number(g.dataset.delay || 0); // staggered reveals within one step
+  g.classList.add("reveal");
+  g.style.transitionDelay = `${delay}ms`;
+  // Strokes draw themselves; dashed strokes and fills fade in.
+  const strokes = [...g.querySelectorAll("path")].filter((p) =>
+    p.getAttribute("fill") === "none" && !p.getAttribute("stroke-dasharray") && p.getTotalLength);
+  if (!strokes.length || reduceMotion()) return;
+  g.classList.add("draw");
+  for (const p of strokes) {
+    const len = p.getTotalLength();
+    p.style.transition = "none";
+    p.style.strokeDasharray = `${len} ${len}`;
+    p.style.strokeDashoffset = len;
+  }
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    for (const p of strokes) { p.style.transition = ""; p.style.transitionDelay = `${delay}ms`; p.style.strokeDashoffset = 0; }
+  }));
+  setTimeout(() => { for (const p of strokes) { p.style.strokeDasharray = ""; p.style.strokeDashoffset = ""; } }, 900 + delay);
+}
+// The animations tell the story, so they play even when the OS asks for reduced motion (Windows turns that on
+// with "Animation effects" off). M toggles them for the room; ?motion=off starts with them off.
+let motionOn = new URLSearchParams(location.search).get("motion") !== "off";
+const reduceMotion = () => !motionOn;
+
+function toggleMotion() {
+  motionOn = !motionOn;
+  toast(motionOn ? "Animations on" : "Animations off (M to turn back on)");
+  if (!current || NOTES_MODE) return;
+  applyStep(current, pos.step, false);
+  if (motionOn) startFx(current, pos.slide); else stopFx();
+}
+
+let toastTimer = 0;
+function toast(text) {
+  const t = document.getElementById("toast");
+  t.textContent = text;
+  t.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("on"), 1800);
+}
+
+// ---------------------------------------------------------------- navigation -------
+function render(transition) {
+  if (NOTES_MODE) return renderNotes();
+  const stage = document.getElementById("stage");
+  const next = renderSlide(pos.slide);
+  applyStep(next, pos.step, false);
+  if (transition && current && !reduceMotion()) {
+    const old = current;
+    next.classList.add("entering");
+    stage.appendChild(next);
+    requestAnimationFrame(() => requestAnimationFrame(() => { next.classList.remove("entering"); old.classList.add("leaving"); }));
+    setTimeout(() => old.remove(), 420);
+  } else {
+    stage.replaceChildren(next);
+  }
+  current = next;
+  startFx(next, pos.slide);
+  document.title = `${pos.slide + 1}. ${deck[pos.slide].name} · TripNest × Kong`;
+  history.replaceState(null, "", `#${pos.slide + 1}${pos.step ? `.${pos.step}` : ""}`);
+  broadcast();
+}
+
+function go(slide, step, { animate = true } = {}) {
+  if (!deck.length) return;
+  slide = Math.max(0, Math.min(deck.length - 1, slide));
+  const sameSlide = slide === pos.slide;
+  pos = { slide, step: Math.max(0, Math.min(deck[slide].steps, step)) };
+  if (sameSlide && current && !NOTES_MODE) {
+    applyStep(current, pos.step, animate);
+    history.replaceState(null, "", `#${pos.slide + 1}${pos.step ? `.${pos.step}` : ""}`);
+    broadcast();
+  } else {
+    render(animate);
+  }
+}
+
+function forward() {
+  const d = deck[pos.slide];
+  if (pos.step < d.steps) go(pos.slide, pos.step + 1);
+  else if (pos.slide < deck.length - 1) go(pos.slide + 1, 0);
+}
+function back() {
+  if (pos.step > 0) go(pos.slide, pos.step - 1, { animate: false });
+  else if (pos.slide > 0) go(pos.slide - 1, deck[pos.slide - 1].steps);
+}
+
+let typed = "";
+function onKey(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key;
+  if (overviewOpen() && k === "Escape") return toggleOverview(false);
+  if (/^[0-9]$/.test(k)) { typed += k; return; }
+  if (k === "Enter" && typed) { go(Number(typed) - 1, 0); typed = ""; return; }
+  typed = "";
+  if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(k)) { e.preventDefault(); send("forward"); }
+  else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(k)) { e.preventDefault(); send("back"); }
+  else if (k === "Home") send("goto", 0);
+  else if (k === "End") send("goto", deck.length - 1);
+  else if (k === "f" || k === "F") toggleFullscreen();
+  else if (k === "s" || k === "S") window.open(`${location.pathname}?notes${location.hash}`, "tripnest-notes", "width=1200,height=760");
+  else if (k === "o" || k === "O") toggleOverview();
+  else if (k === "b" || k === "B" || k === ".") document.getElementById("black").classList.toggle("on");
+  else if (k === "m" || k === "M") toggleMotion();
+}
+
+// Navigation from either window is applied in the main window, which then broadcasts the position.
+function send(cmd, arg) {
+  if (NOTES_MODE) { channel && channel.postMessage({ cmd, arg }); return; }
+  if (cmd === "forward") forward();
+  else if (cmd === "back") back();
+  else if (cmd === "goto") go(arg, 0);
+}
+function broadcast() { channel && !NOTES_MODE && channel.postMessage({ pos }); }
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(() => {});
+}
+
+// ---------------------------------------------------------------- overview ---------
+const overviewOpen = () => document.getElementById("overview").classList.contains("on");
+function toggleOverview(force) {
+  const ov = document.getElementById("overview");
+  const open = force ?? !overviewOpen();
+  ov.classList.toggle("on", open);
+  if (!open) return;
+  ov.replaceChildren(...deck.map((d, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = i === pos.slide ? "current" : "";
+    const svg = renderSlide(i, { thumb: true });
+    svg.classList.remove("slide");
+    b.append(svg, Object.assign(document.createElement("span"), { textContent: `${i + 1} · ${d.name}` }));
+    b.addEventListener("click", () => { toggleOverview(false); go(i, d.steps, { animate: false }); });
+    return b;
+  }));
+  ov.querySelector(".current")?.focus();
+}
+
+// ---------------------------------------------------------------- notes window -----
+let started = Date.now();
+function renderNotes() {
+  const d = deck[pos.slide];
+  document.getElementById("n-pos").textContent =
+    `slide ${pos.slide + 1} / ${deck.length}` + (d.steps ? ` · step ${pos.step} / ${d.steps}` : "");
+  document.getElementById("n-title").textContent = d.name;
+  document.getElementById("n-text").textContent = d.notes || "(no notes)";
+  const nextBox = document.getElementById("n-next");
+  if (pos.step < d.steps) {
+    const svg = renderSlide(pos.slide, { thumb: true });
+    svg.classList.remove("slide");
+    applyStep(svg, pos.step + 1, false);
+    nextBox.replaceChildren(svg);
+  } else if (pos.slide + 1 < deck.length) {
+    const svg = renderSlide(pos.slide + 1, { thumb: true });
+    svg.classList.remove("slide");
+    applyStep(svg, 0, false);
+    nextBox.replaceChildren(svg);
+  } else {
+    nextBox.replaceChildren(Object.assign(document.createElement("p"), { textContent: "End of deck" }));
+  }
+}
+function tick() {
+  const s = Math.floor((Date.now() - started) / 1000);
+  document.getElementById("n-clock").textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  document.getElementById("n-meta").textContent = `target 35:00 · ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+// ---------------------------------------------------------------- messages ---------
+function showMessage(title, text, code) {
+  const m = document.getElementById("message");
+  m.replaceChildren(Object.assign(document.createElement("div"), {}));
+  const box = m.firstChild;
+  box.append(Object.assign(document.createElement("h1"), { textContent: title }),
+    Object.assign(document.createElement("p"), { textContent: text }));
+  if (code) {
+    const p = document.createElement("p");
+    p.append(Object.assign(document.createElement("code"), { textContent: code }));
+    box.append(p);
+  }
+  m.classList.add("on");
+}
+function hideMessage() { document.getElementById("message").classList.remove("on"); }
+
+// ---------------------------------------------------------------- start ------------
+function readHash() {
+  const m = /^#(\d+)(?:\.(\d+))?$/.exec(location.hash);
+  if (m) pos = { slide: Number(m[1]) - 1, step: Number(m[2] || 0) };
+}
+
+readHash();
+document.addEventListener("keydown", onKey);
+if (NOTES_MODE) {
+  document.body.classList.add("notes");
+  document.getElementById("n-prev").onclick = () => send("back");
+  document.getElementById("n-fwd").onclick = () => send("forward");
+  document.getElementById("n-reset").onclick = () => { started = Date.now(); tick(); };
+  setInterval(tick, 1000);
+  tick();
+  channel && (channel.onmessage = ({ data }) => { if (data.pos) { pos = data.pos; deck.length && renderNotes(); } });
+  channel && channel.postMessage({ cmd: "hello" });
+} else {
+  document.getElementById("stage").addEventListener("click", (e) => { if (e.button === 0) forward(); });
+  channel && (channel.onmessage = ({ data }) => {
+    if (data.cmd === "hello") broadcast();
+    else if (data.cmd) send(data.cmd, data.arg);
+  });
+}
+load();
+setInterval(load, 2000); // pick up edits saved from Excalidraw
+
+// Reload when presenter.html itself changes, so an open tab never runs stale code. The URL keeps the position.
+let ownCode = null;
+setInterval(async () => {
+  if (location.protocol === "file:") return;
+  try {
+    const res = await fetch(`${location.pathname}?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return;
+    const code = await res.text();
+    if (ownCode !== null && code !== ownCode) location.reload();
+    ownCode = code;
+  } catch { /* server stopped: keep presenting what we have */ }
+}, 2000);
+</script>
+</body>
+</html>

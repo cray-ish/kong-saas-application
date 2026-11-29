@@ -26,7 +26,7 @@ const emptyPassenger = (): PassengerInput => ({
 
 export function CheckoutPage() {
   const trip = useTrip();
-  const { user } = useAuth();
+  const { user, signIn } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const travelerCount = trip.passengers;
@@ -72,7 +72,10 @@ export function CheckoutPage() {
         <h1>Checkout</h1>
         {!user && (
           <div className="banner">
-            <strong>Sign in to book.</strong> Use the menu at the top right.
+            <strong>Sign in to book.</strong>{" "}
+            <button className="link-button" type="button" onClick={signIn}>
+              Sign in with your TripNest account
+            </button>
           </div>
         )}
 

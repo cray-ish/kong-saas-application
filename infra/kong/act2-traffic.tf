@@ -8,25 +8,27 @@
 # operations a team adds later.
 locals {
   search_services = {
-    flights = kong-gateway_service.flights.id
-    hotels  = kong-gateway_service.hotels.id
+    flights = konnect_gateway_service.flights.id
+    hotels  = konnect_gateway_service.hotels.id
   }
 }
 
 # ---- Block known scrapers before they cost us anything --------------------------------
-resource "kong-gateway_plugin_bot_detection" "search" {
+resource "konnect_gateway_plugin_bot_detection" "search" {
   for_each = local.on.traffic ? local.search_services : {}
 
-  service = { id = each.value }
-  config  = { deny = var.bot_deny_patterns }
-  tags    = local.tags
+  control_plane_id = local.cp_id
+  service          = { id = each.value }
+  config           = { deny = var.bot_deny_patterns }
+  tags             = local.tags
 }
 
 # ---- Per-IP limit for everyone without a token (plans take over in act 3) -------------
-resource "kong-gateway_plugin_rate_limiting_advanced" "search_anonymous" {
+resource "konnect_gateway_plugin_rate_limiting_advanced" "search_anonymous" {
   for_each = local.on.traffic ? local.search_services : {}
 
-  service = { id = each.value }
+  control_plane_id = local.cp_id
+  service          = { id = each.value }
   config = {
     limit               = [var.anonymous_requests_per_minute]
     window_size         = [60]
@@ -43,10 +45,11 @@ resource "kong-gateway_plugin_rate_limiting_advanced" "search_anonymous" {
 }
 
 # ---- Cache flight search: same route + date + filters = same answer for 60 s ----------
-resource "kong-gateway_plugin_proxy_cache_advanced" "flights" {
+resource "konnect_gateway_plugin_proxy_cache_advanced" "flights" {
   count = local.on.traffic ? 1 : 0
 
-  service = { id = kong-gateway_service.flights.id }
+  control_plane_id = local.cp_id
+  service          = { id = konnect_gateway_service.flights.id }
   config = {
     strategy       = "memory"
     cache_ttl      = 60
@@ -60,15 +63,21 @@ resource "kong-gateway_plugin_proxy_cache_advanced" "flights" {
     }
   }
   tags = local.tags
+
+  lifecycle {
+    # Konnect fills in defaults for the storage backends we don't configure; don't fight them on every apply.
+    ignore_changes = [config.memory, config.redis]
+  }
 }
 
 # ---- Canary: send a slice of flight traffic to v2 -------------------------------------
-resource "kong-gateway_upstream" "flights_v2" {
+resource "konnect_gateway_upstream" "flights_v2" {
   count = local.on.traffic ? 1 : 0
 
-  name      = "flights-v2-upstream"
-  algorithm = "round-robin"
-  tags      = local.tags
+  control_plane_id = local.cp_id
+  name             = "flights-v2-upstream"
+  algorithm        = "round-robin"
+  tags             = local.tags
 
   # Canary fallback needs health information: if v2 is down, its share goes back to v1.
   healthchecks = {
@@ -83,21 +92,23 @@ resource "kong-gateway_upstream" "flights_v2" {
   }
 }
 
-resource "kong-gateway_target" "flights_v2" {
+resource "konnect_gateway_target" "flights_v2" {
   for_each = local.on.traffic ? toset(var.flights_v2_targets) : toset([])
 
-  upstream_id = kong-gateway_upstream.flights_v2[0].id
-  target      = each.value
-  weight      = 100
-  tags        = local.tags
+  control_plane_id = local.cp_id
+  upstream_id      = konnect_gateway_upstream.flights_v2[0].id
+  target           = each.value
+  weight           = 100
+  tags             = local.tags
 }
 
-resource "kong-gateway_plugin_canary" "flights_v2" {
+resource "konnect_gateway_plugin_canary" "flights_v2" {
   count = local.on.traffic ? 1 : 0
 
-  service = { id = kong-gateway_service.flights.id }
+  control_plane_id = local.cp_id
+  service          = { id = konnect_gateway_service.flights.id }
   config = {
-    upstream_host     = kong-gateway_upstream.flights_v2[0].name
+    upstream_host     = konnect_gateway_upstream.flights_v2[0].name
     percentage        = var.canary_percentage
     hash              = "none" # every request rolls the dice, so the split is visible in a quick loop
     upstream_fallback = true

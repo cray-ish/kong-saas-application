@@ -8,6 +8,9 @@ build/
 node_modules/
 apps/frontend/web/dist/
 
+# Secrets: data plane key + certificate, Konnect connection settings, licenses
+infra/secrets/
+
 # Terraform (the provider lock file is committed)
 infra/kong/.terraform/
 infra/kong/.apiops/

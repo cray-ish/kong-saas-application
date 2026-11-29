@@ -1,0 +1,10 @@
+# Prometheus for the TripNest demo: scrapes the Kong data plane's status listener (prometheus plugin, act 1+).
+global:
+  scrape_interval: 5s      # short, so the dashboard reacts while you demo
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: kong
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["kong:8100"]

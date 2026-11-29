@@ -1,0 +1,121 @@
+{
+  "_comment": "TripNest realm. Rendered by infra/scripts/demo_secrets.py into infra/secrets/realm-tripnest.json: every dollar-brace placeholder comes from infra/secrets/demo.env. Kong reads: groups (flat names) for ACL + plans, traveler_id (travelers only) for X-User-Id, azp for X-Client-Id.",
+  "realm": "tripnest",
+  "displayName": "TripNest",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "accessTokenLifespan": 1800,
+  "groups": [
+    { "name": "travelers" },
+    { "name": "partner-free" },
+    { "name": "partner-premium" },
+    { "name": "admins" }
+  ],
+  "clients": [
+    {
+      "clientId": "tripnest-web",
+      "name": "TripNest web app",
+      "description": "Travelers sign in here (authorization code + PKCE).",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["${PUBLIC_URL}/*", "http://localhost:8000/*", "http://localhost:8080/*", "http://localhost:5173/*"],
+      "webOrigins": ["+"],
+      "attributes": { "pkce.code.challenge.method": "S256", "post.logout.redirect.uris": "+" },
+      "protocolMappers": [
+        { "name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
+          "config": { "claim.name": "groups", "full.path": "false", "access.token.claim": "true", "id.token.claim": "true", "userinfo.token.claim": "true" } },
+        { "name": "traveler_id", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-property-mapper",
+          "config": { "user.attribute": "username", "claim.name": "traveler_id", "jsonType.label": "String", "access.token.claim": "true", "id.token.claim": "true", "userinfo.token.claim": "true" } }
+      ]
+    },
+    {
+      "clientId": "demo-cli",
+      "name": "Demo scripts",
+      "description": "Lets the demo scripts sign in as Alice or Mallory without a browser (password grant, demo only).",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "protocolMappers": [
+        { "name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
+          "config": { "claim.name": "groups", "full.path": "false", "access.token.claim": "true", "id.token.claim": "true", "userinfo.token.claim": "true" } },
+        { "name": "traveler_id", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-property-mapper",
+          "config": { "user.attribute": "username", "claim.name": "traveler_id", "jsonType.label": "String", "access.token.claim": "true", "id.token.claim": "true", "userinfo.token.claim": "true" } }
+      ]
+    },
+    {
+      "clientId": "developer-portal",
+      "name": "Partner developer portal",
+      "description": "Kong logs partner developers into /developers with this client (authorization code).",
+      "publicClient": false,
+      "secret": "${TRIPNEST_DEVELOPERS_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["${PUBLIC_URL}/developers*", "http://localhost:8000/developers*"],
+      "attributes": { "post.logout.redirect.uris": "+" },
+      "protocolMappers": [
+        { "name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
+          "config": { "claim.name": "groups", "full.path": "false", "access.token.claim": "true", "id.token.claim": "true", "userinfo.token.claim": "true" } }
+      ]
+    },
+    {
+      "clientId": "globetrotter-agency",
+      "name": "GlobeTrotter Agency (Free partner)",
+      "publicClient": false,
+      "secret": "${GLOBETROTTER_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        { "name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
+          "config": { "claim.name": "groups", "full.path": "false", "access.token.claim": "true", "id.token.claim": "true", "userinfo.token.claim": "true" } }
+      ]
+    },
+    {
+      "clientId": "skyhigh-travel",
+      "name": "SkyHigh Travel (Premium partner)",
+      "publicClient": false,
+      "secret": "${SKYHIGH_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        { "name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
+          "config": { "claim.name": "groups", "full.path": "false", "access.token.claim": "true", "id.token.claim": "true", "userinfo.token.claim": "true" } }
+      ]
+    },
+    {
+      "clientId": "tripnest-agent",
+      "name": "TripNest AI agent (MCP client)",
+      "description": "Act 7: the MCP client signs in with this client; it is billed and limited as a Premium partner.",
+      "publicClient": false,
+      "secret": "${AGENT_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "redirectUris": ["http://localhost:*", "${PUBLIC_URL}/*"],
+      "attributes": { "pkce.code.challenge.method": "S256" },
+      "protocolMappers": [
+        { "name": "groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
+          "config": { "claim.name": "groups", "full.path": "false", "access.token.claim": "true", "id.token.claim": "true", "userinfo.token.claim": "true" } }
+      ]
+    }
+  ],
+  "users": [
+    { "username": "alice", "firstName": "Alice", "lastName": "Rahman", "email": "alice@tripnest.dev", "emailVerified": true, "enabled": true,
+      "groups": ["/travelers"], "credentials": [{ "type": "password", "value": "${DEMO_USER_PASSWORD}", "temporary": false }] },
+    { "username": "ben", "firstName": "Ben", "lastName": "Carter", "email": "ben@tripnest.dev", "emailVerified": true, "enabled": true,
+      "groups": ["/travelers"], "credentials": [{ "type": "password", "value": "${DEMO_USER_PASSWORD}", "temporary": false }] },
+    { "username": "mallory", "firstName": "Mallory", "lastName": "Moss", "email": "mallory@tripnest.dev", "emailVerified": true, "enabled": true,
+      "groups": ["/travelers"], "credentials": [{ "type": "password", "value": "${DEMO_USER_PASSWORD}", "temporary": false }] },
+    { "username": "dev-globetrotter", "firstName": "Gita", "lastName": "Developer", "email": "dev@globetrotter.example", "emailVerified": true, "enabled": true,
+      "groups": ["/partner-free"], "credentials": [{ "type": "password", "value": "${DEMO_USER_PASSWORD}", "temporary": false }] },
+    { "username": "dev-skyhigh", "firstName": "Sami", "lastName": "Developer", "email": "dev@skyhigh.example", "emailVerified": true, "enabled": true,
+      "groups": ["/partner-premium"], "credentials": [{ "type": "password", "value": "${DEMO_USER_PASSWORD}", "temporary": false }] },
+    { "username": "service-account-globetrotter-agency", "enabled": true, "serviceAccountClientId": "globetrotter-agency", "groups": ["/partner-free"] },
+    { "username": "service-account-skyhigh-travel", "enabled": true, "serviceAccountClientId": "skyhigh-travel", "groups": ["/partner-premium"] },
+    { "username": "service-account-tripnest-agent", "enabled": true, "serviceAccountClientId": "tripnest-agent", "groups": ["/partner-premium"] }
+  ]
+}

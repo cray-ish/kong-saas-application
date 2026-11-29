@@ -10,32 +10,45 @@ variable "act" {
       3 = Identity & partners (Keycloak OIDC, ACL, plan tiers, OAS validation, protected Swagger)
       4 = We added AI        (AI Proxy, central system prompt)
       5 = AI goes wrong      (prompt guards, PII sanitizer, token budgets, semantic cache, fallback)
-      6 = Agents             (MCP tools over the REST APIs, MCP OAuth, OpenAI-compatible endpoint)
+      6 = Getting paid       (usage metering to Konnect Metering & Billing, partners as billed consumers)
+      7 = Agents             (MCP tools over the REST APIs, MCP OAuth, OpenAI-compatible endpoint)
   EOT
   type        = number
   default     = 1
 
   validation {
-    condition     = contains([1, 2, 3, 4, 5, 6], var.act)
-    error_message = "act must be a whole number from 1 to 6."
+    condition     = contains([1, 2, 3, 4, 5, 6, 7], var.act)
+    error_message = "act must be a whole number from 1 to 7."
   }
 }
 
 # ---------------------------------------------------------------------------------------
-# Kong Admin API
+# Konnect (control plane)
 # ---------------------------------------------------------------------------------------
 
-variable "kong_admin_url" {
-  description = "Kong Admin API URL. The default works when Terraform runs on the compose network (see the Makefile)."
+variable "konnect_region" {
+  description = "Konnect region of your organization (as in cloud.konghq.com/<region>/...): us, eu, au, me, in, sg."
   type        = string
-  default     = "http://kong:8001"
+  default     = "sg"
 }
 
-variable "kong_admin_token" {
-  description = "Kong RBAC token (Enterprise). Leave null while RBAC is disabled."
+variable "konnect_token" {
+  description = "Konnect personal access token (kpat_...). The Makefile passes KONNECT_TOKEN from infra/.env."
   type        = string
   default     = null
   sensitive   = true
+}
+
+variable "control_plane_name" {
+  description = "Name of the TripNest control plane in Konnect."
+  type        = string
+  default     = "tripnest"
+}
+
+variable "data_plane_cert_path" {
+  description = "Public certificate of the local data plane (make konnect-cert creates it; the key never leaves the laptop)."
+  type        = string
+  default     = "../secrets/konnect-dp.crt"
 }
 
 # ---------------------------------------------------------------------------------------
@@ -275,7 +288,53 @@ variable "semantic_cache_ttl" {
 }
 
 # ---------------------------------------------------------------------------------------
-# Agents (act 6)
+# Getting paid (act 6): Konnect Metering & Billing
+# ---------------------------------------------------------------------------------------
+
+variable "billed_partners" {
+  description = <<-EOT
+    Keycloak client IDs of the partner agencies that get billed. Each becomes a Kong consumer (username and custom_id =
+    client ID) that the token's client claim maps to, and its custom_id is the customer's subject key in Konnect.
+  EOT
+  type        = list(string)
+  default     = ["globetrotter-agency", "skyhigh-travel"]
+}
+
+variable "agent_client_id" {
+  description = "Keycloak client ID of the AI agent (act 7). Billed like a partner, for both its tool calls and its LLM calls."
+  type        = string
+  default     = "tripnest-agent"
+}
+
+variable "metering" {
+  description = <<-EOT
+    Where Kong sends usage events (CloudEvents). The Konnect API token comes from the vault
+    (TRIPNEST_KONNECT_METERING_TOKEN), never from Terraform. Pick the ingest URL of your Konnect region.
+  EOT
+  type = object({
+    ingest_endpoint = string
+  })
+  default = {
+    ingest_endpoint = "https://us.api.konghq.com/v3/openmeter/events"
+  }
+}
+
+variable "entitlements" {
+  description = <<-EOT
+    Optional (needs Kong Gateway 3.16+, which the data plane runs): Kong asks Konnect whether the caller's plan still allows the feature and blocks
+    with 429 (usage limit) or 402 (no credit). Off by default; set enabled, the entitlement endpoint and the feature key
+    from your Konnect Metering & Billing setup to turn it on.
+  EOT
+  type = object({
+    enabled  = bool
+    endpoint = optional(string)
+    feature  = optional(string, "partner-api")
+  })
+  default = { enabled = false }
+}
+
+# ---------------------------------------------------------------------------------------
+# Agents (act 7)
 # ---------------------------------------------------------------------------------------
 
 variable "assistant_model_alias" {
@@ -285,7 +344,7 @@ variable "assistant_model_alias" {
 }
 
 variable "mcp_client_api_key" {
-  description = "API key the MCP client app uses for its LLM calls on /ai/v1. Required from act 6."
+  description = "API key the MCP client app uses for its LLM calls on /ai/v1. Required from act 7."
   type        = string
   default     = null
   sensitive   = true

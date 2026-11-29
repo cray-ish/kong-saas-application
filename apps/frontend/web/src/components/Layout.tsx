@@ -1,11 +1,11 @@
 import { NavLink, Outlet } from "react-router";
 
-import { DEV_TRAVELERS, useAuth } from "../auth/AuthContext";
+import { useAuth } from "../auth/AuthContext";
 import { useTrip } from "../features/trip/TripContext";
 import { money } from "../lib/format";
 
 export function Layout() {
-  const { user, signIn, signOut } = useAuth();
+  const { user, ready, signIn, signOut } = useAuth();
   const trip = useTrip();
   const items = (trip.flight ? 1 : 0) + (trip.stay ? 1 : 0);
 
@@ -43,19 +43,11 @@ export function Layout() {
                 </button>
               </div>
             ) : (
-              <label className="signin">
-                <span className="sr-only">Sign in as</span>
-                <select value="" onChange={(e) => signIn(e.target.value)}>
-                  <option value="" disabled>
-                    Sign in as…
-                  </option>
-                  {DEV_TRAVELERS.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              ready && (
+                <button className="button" type="button" onClick={signIn}>
+                  Sign in
+                </button>
+              )
             )}
           </div>
         </div>
@@ -64,7 +56,7 @@ export function Layout() {
         <Outlet />
       </main>
       <footer className="footer">
-        TripNest demo · prices in USD · local dev sign-in (Keycloak comes next)
+        TripNest demo · prices in USD · sign-in by Keycloak, through Kong
       </footer>
     </div>
   );

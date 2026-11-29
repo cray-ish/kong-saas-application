@@ -1,17 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import Keycloak, { type KeycloakTokenParsed } from "keycloak-js";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { setAuthHeaderProvider } from "../lib/apiClient";
-import { readJson, writeJson } from "../lib/storage";
 
 /**
- * Authentication boundary for the whole app. Components only use `useAuth()`;
- * they never know how sign-in works.
+ * Authentication boundary for the whole app. Components only use `useAuth()`; they never see Keycloak.
  *
- * TEMPORARY (local development): you "sign in" by picking a demo traveler and
- * the identity headers the gateway would normally inject are sent directly.
- * The Keycloak phase replaces this provider with OIDC sign-in that sends a
- * Bearer token, and the gateway will strip any identity headers from clients.
+ * Travelers sign in with Keycloak (authorization code + PKCE), served through Kong at /auth. Every API call then
+ * carries the access token, plus the identity headers the services read (X-User-Id, X-User-Email, X-Groups),
+ * copied from that token:
+ *   - acts 1-2: nothing checks the token; the services simply trust those headers (the hole Mallory uses in act 3)
+ *   - act 3+:   Kong validates the token, strips identity headers sent by clients and sets them from the token
+ * So the app works unchanged in every act of the demo.
  */
 
 export interface AuthUser {
@@ -20,50 +21,97 @@ export interface AuthUser {
   email: string;
 }
 
-export const DEV_TRAVELERS: AuthUser[] = [
-  { id: "alice", name: "Alice Rahman", email: "alice@tripnest.dev" },
-  { id: "ben", name: "Ben Carter", email: "ben@tripnest.dev" },
-];
-
 interface AuthContextValue {
   user: AuthUser | null;
-  signIn: (userId: string) => void;
+  ready: boolean; // false until the existing session (if any) has been checked
+  signIn: () => void;
   signOut: () => void;
 }
 
-const AuthContext = createContext<AuthContextValue | null>(null);
-const STORAGE_KEY = "tripnest.devUser";
-const local = () => window.localStorage;
-
-/** Applied synchronously, so even the very first requests carry the identity. */
-function applyIdentity(user: AuthUser | null) {
-  const headers: Record<string, string> = user ? { "X-User-Id": user.id, "X-User-Email": user.email, "X-Groups": "travelers" } : {};
-  setAuthHeaderProvider(() => headers);
+interface TripNestToken extends KeycloakTokenParsed {
+  traveler_id?: string; // set by the tripnest-web client for people who sign in
+  email?: string;
+  name?: string;
+  given_name?: string;
+  groups?: string[];
 }
+
+const keycloak = new Keycloak({
+  url: import.meta.env.VITE_KEYCLOAK_URL ?? `${window.location.origin}/auth`,
+  realm: "tripnest",
+  clientId: "tripnest-web",
+});
+
+let initialized: Promise<boolean> | null = null; // React StrictMode mounts twice; Keycloak must init once
+function initKeycloak(): Promise<boolean> {
+  initialized ??= keycloak
+    .init({
+      onLoad: "check-sso", // pick up an existing session without forcing a login
+      silentCheckSsoRedirectUri: `${window.location.origin}/silent-check-sso.html`,
+      pkceMethod: "S256",
+      checkLoginIframe: false,
+    })
+    .catch(() => false); // Keycloak unreachable: browse signed out
+  return initialized;
+}
+
+function toUser(token?: TripNestToken): AuthUser | null {
+  if (!token?.traveler_id) return null;
+  return { id: token.traveler_id, name: token.name ?? token.given_name ?? token.traveler_id, email: token.email ?? "" };
+}
+
+/** Headers for every API call; refreshes the access token when it is about to expire. */
+async function authHeaders(): Promise<Record<string, string>> {
+  if (!keycloak.authenticated) return {};
+  try {
+    await keycloak.updateToken(30);
+  } catch {
+    return {}; // the session ended: send nothing and let the API answer 401
+  }
+  const token = keycloak.tokenParsed as TripNestToken;
+  return {
+    Authorization: `Bearer ${keycloak.token}`,
+    ...(token.traveler_id ? { "X-User-Id": token.traveler_id } : {}),
+    ...(token.email ? { "X-User-Email": token.email } : {}),
+    ...(token.groups?.length ? { "X-Groups": token.groups.join(",") } : {}),
+  };
+}
+
+setAuthHeaderProvider(authHeaders); // before the first request, so even early calls carry the session
+
+const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [user, setUser] = useState<AuthUser | null>(() => {
-    const id = readJson<string | null>(local, STORAGE_KEY, null);
-    const initial = DEV_TRAVELERS.find((u) => u.id === id) ?? null;
-    applyIdentity(initial);
-    return initial;
-  });
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [ready, setReady] = useState(false);
 
-  const switchTo = useCallback(
-    (next: AuthUser | null) => {
-      writeJson(local, STORAGE_KEY, next?.id ?? null);
-      applyIdentity(next);
-      setUser(next);
+  useEffect(() => {
+    let active = true;
+    initKeycloak().then(() => {
+      if (!active) return;
+      setUser(toUser(keycloak.tokenParsed as TripNestToken));
+      setReady(true);
+    });
+    keycloak.onAuthLogout = () => {
+      setUser(null);
       queryClient.removeQueries({ queryKey: ["bookings"] }); // never show one user's trips to another
-    },
-    [queryClient],
-  );
+    };
+    return () => {
+      active = false;
+    };
+  }, [queryClient]);
 
-  const signIn = useCallback((userId: string) => switchTo(DEV_TRAVELERS.find((u) => u.id === userId) ?? null), [switchTo]);
-  const signOut = useCallback(() => switchTo(null), [switchTo]);
+  const signIn = useCallback(() => {
+    void keycloak.login({ redirectUri: window.location.href });
+  }, []);
 
-  const value = useMemo(() => ({ user, signIn, signOut }), [user, signIn, signOut]);
+  const signOut = useCallback(() => {
+    queryClient.removeQueries({ queryKey: ["bookings"] });
+    void keycloak.logout({ redirectUri: `${window.location.origin}/` });
+  }, [queryClient]);
+
+  const value = useMemo(() => ({ user, ready, signIn, signOut }), [user, ready, signIn, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

@@ -9,6 +9,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from tripnest_common.logging import request_id_ctx
 
 REQUEST_ID_HEADER = "x-request-id"
+SERVICE_VERSION_HEADER = "x-service-version"
 _QUIET_PATHS = {"/health"}
 
 logger = logging.getLogger("tripnest.access")
@@ -18,11 +19,14 @@ class RequestContextMiddleware:
     """Reuses the caller's X-Request-ID (e.g. set by the gateway) or creates one.
 
     The ID is stored in a context variable so logs and outgoing service-to-service
-    calls carry it, and it is echoed back on the response.
+    calls carry it, and it is echoed back on the response. Every response also says
+    which version of the service answered (X-Service-Version), so a canary split is
+    visible from the outside.
     """
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, service_version: str = "") -> None:
         self.app = app
+        self.version_header = [(SERVICE_VERSION_HEADER.encode(), service_version.encode())] if service_version else []
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -41,6 +45,7 @@ class RequestContextMiddleware:
                 status_code = message["status"]
                 message["headers"] = [
                     *message.get("headers", []),
+                    *self.version_header,
                     (REQUEST_ID_HEADER.encode(), request_id.encode()),
                 ]
             await send(message)
