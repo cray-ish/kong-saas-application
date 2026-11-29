@@ -47,6 +47,16 @@ headers from the edge. Right now the web app's dev sign-in ("Sign in as…") sen
 Keycloak + Kong take over:** Kong validates the token, strips any client-sent identity headers and injects them from the token.
 No service code changes.
 
+### Repo layout
+
+```
+apps/backend/    FastAPI services: common (shared package), flights, hotels, bookings
+apps/frontend/   web (TripNest UI)
+infra/           docker-compose.yml, db init scripts, smoke test, .env.example (copy to infra/.env)
+infra/kong/      Kong gateway config as Terraform: routes generated from the OpenAPI specs, one file per demo act
+Makefile         run everything from the repo root
+```
+
 ### Code layout (each service)
 
 ```
@@ -62,10 +72,10 @@ app/
 alembic/        migrations
 ```
 
-Shared plumbing (JSON logs, request IDs, error format, identity, health checks) lives in `services/common`.
+Shared plumbing (JSON logs, request IDs, error format, identity, health checks) lives in `apps/backend/common`.
 Every error has the same shape: `{"error": {"code", "message", "request_id", "details"}}`.
 
-The web app (`web/`, React + TypeScript + Vite + TanStack Query) is organised by feature (`features/flights`, `hotels`,
+The web app (`apps/frontend/web/`, React + TypeScript + Vite + TanStack Query) is organised by feature (`features/flights`, `hotels`,
 `checkout`, `bookings`); all HTTP goes through `lib/apiClient.ts` and all auth through `auth/AuthContext.tsx`.
 
 ## Payment test tokens
@@ -76,5 +86,5 @@ The web app (`web/`, React + TypeScript + Vite + TanStack Query) is organised by
 
 ```bash
 make test                      # bookings saga unit tests (Docker-only Python)
-cd web && npm install && npm run dev   # http://localhost:5173, proxies /api to localhost:8101/8201/8301
+cd apps/frontend/web && npm install && npm run dev   # http://localhost:5173, proxies /api to localhost:8101/8201/8301
 ```

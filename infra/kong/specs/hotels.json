@@ -1,0 +1,697 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TripNest Hotels API",
+    "description": "Search hotels by city and stay dates, with live room availability. Prices are in USD.",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/hotels": {
+      "get": {
+        "tags": [
+          "hotels"
+        ],
+        "summary": "Search hotels",
+        "description": "Hotels in a city with rooms free for every night of the stay.",
+        "operationId": "search_hotels",
+        "parameters": [
+          {
+            "name": "city",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 64,
+              "examples": [
+                "Tokyo"
+              ],
+              "title": "City"
+            }
+          },
+          {
+            "name": "checkin",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Checkin"
+            }
+          },
+          {
+            "name": "checkout",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Checkout"
+            }
+          },
+          {
+            "name": "guests",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 20,
+              "minimum": 1,
+              "default": 2,
+              "title": "Guests"
+            }
+          },
+          {
+            "name": "rooms",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5,
+              "minimum": 1,
+              "default": 1,
+              "title": "Rooms"
+            }
+          },
+          {
+            "name": "min_stars",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 5,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Stars"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/HotelSort",
+              "default": "price"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_HotelOffer_"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/hotels/cities": {
+      "get": {
+        "tags": [
+          "hotels"
+        ],
+        "summary": "Cities with hotels",
+        "operationId": "list_cities",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CityOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Cities"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/hotels/{hotel_id}": {
+      "get": {
+        "tags": [
+          "hotels"
+        ],
+        "summary": "Get a hotel",
+        "operationId": "get_hotel",
+        "parameters": [
+          {
+            "name": "hotel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Hotel Id"
+            }
+          },
+          {
+            "name": "checkin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With checkout: include room prices for this stay",
+              "title": "Checkin"
+            },
+            "description": "With checkout: include room prices for this stay"
+          },
+          {
+            "name": "checkout",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Checkout"
+            }
+          },
+          {
+            "name": "guests",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 20,
+              "minimum": 1,
+              "default": 2,
+              "title": "Guests"
+            }
+          },
+          {
+            "name": "rooms",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5,
+              "minimum": 1,
+              "default": 1,
+              "title": "Rooms"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HotelOffer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HotelOut"
+                    }
+                  ],
+                  "title": "Response Get Hotel"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CityOut": {
+        "properties": {
+          "city": {
+            "type": "string",
+            "title": "City"
+          },
+          "country": {
+            "type": "string",
+            "title": "Country"
+          },
+          "nearest_airport": {
+            "type": "string",
+            "title": "Nearest Airport"
+          },
+          "hotels": {
+            "type": "integer",
+            "title": "Hotels"
+          }
+        },
+        "type": "object",
+        "required": [
+          "city",
+          "country",
+          "nearest_airport",
+          "hotels"
+        ],
+        "title": "CityOut"
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "details": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorBody"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBody"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse"
+      },
+      "HotelOffer": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Harbor View Tokyo"
+            ]
+          },
+          "city": {
+            "type": "string",
+            "title": "City",
+            "examples": [
+              "Tokyo"
+            ]
+          },
+          "country": {
+            "type": "string",
+            "title": "Country",
+            "examples": [
+              "JP"
+            ]
+          },
+          "nearest_airport": {
+            "type": "string",
+            "title": "Nearest Airport",
+            "description": "IATA code of the nearest airport served by TripNest",
+            "examples": [
+              "HND"
+            ]
+          },
+          "stars": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Stars"
+          },
+          "rating": {
+            "type": "string",
+            "title": "Rating",
+            "description": "Guest rating out of 10",
+            "examples": [
+              "8.7"
+            ]
+          },
+          "address": {
+            "type": "string",
+            "title": "Address"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "amenities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Amenities"
+          },
+          "nights": {
+            "type": "integer",
+            "title": "Nights"
+          },
+          "from_price": {
+            "type": "string",
+            "title": "From Price",
+            "description": "Cheapest total price for the stay"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "rooms": {
+            "items": {
+              "$ref": "#/components/schemas/RoomOffer"
+            },
+            "type": "array",
+            "title": "Rooms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "city",
+          "country",
+          "nearest_airport",
+          "stars",
+          "rating",
+          "address",
+          "description",
+          "amenities",
+          "nights",
+          "from_price",
+          "rooms"
+        ],
+        "title": "HotelOffer"
+      },
+      "HotelOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Harbor View Tokyo"
+            ]
+          },
+          "city": {
+            "type": "string",
+            "title": "City",
+            "examples": [
+              "Tokyo"
+            ]
+          },
+          "country": {
+            "type": "string",
+            "title": "Country",
+            "examples": [
+              "JP"
+            ]
+          },
+          "nearest_airport": {
+            "type": "string",
+            "title": "Nearest Airport",
+            "description": "IATA code of the nearest airport served by TripNest",
+            "examples": [
+              "HND"
+            ]
+          },
+          "stars": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Stars"
+          },
+          "rating": {
+            "type": "string",
+            "title": "Rating",
+            "description": "Guest rating out of 10",
+            "examples": [
+              "8.7"
+            ]
+          },
+          "address": {
+            "type": "string",
+            "title": "Address"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "amenities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Amenities"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "city",
+          "country",
+          "nearest_airport",
+          "stars",
+          "rating",
+          "address",
+          "description",
+          "amenities"
+        ],
+        "title": "HotelOut"
+      },
+      "HotelSort": {
+        "type": "string",
+        "enum": [
+          "price",
+          "rating",
+          "stars"
+        ],
+        "title": "HotelSort"
+      },
+      "Page_HotelOffer_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HotelOffer"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[HotelOffer]"
+      },
+      "RoomOffer": {
+        "properties": {
+          "room_type_id": {
+            "type": "integer",
+            "title": "Room Type Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Deluxe King"
+            ]
+          },
+          "bed": {
+            "type": "string",
+            "title": "Bed",
+            "examples": [
+              "1 king bed"
+            ]
+          },
+          "capacity": {
+            "type": "integer",
+            "title": "Capacity",
+            "description": "Max guests per room"
+          },
+          "rooms_available": {
+            "type": "integer",
+            "title": "Rooms Available"
+          },
+          "nightly_price": {
+            "type": "string",
+            "title": "Nightly Price",
+            "description": "Average price per room per night"
+          },
+          "total_price": {
+            "type": "string",
+            "title": "Total Price",
+            "description": "Price for all requested rooms and nights"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "USD"
+          }
+        },
+        "type": "object",
+        "required": [
+          "room_type_id",
+          "name",
+          "bed",
+          "capacity",
+          "rooms_available",
+          "nightly_price",
+          "total_price"
+        ],
+        "title": "RoomOffer"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "hotels",
+      "description": "Hotel search, details and availability"
+    }
+  ]
+}

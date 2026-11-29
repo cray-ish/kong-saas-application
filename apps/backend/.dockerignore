@@ -1,0 +1,9 @@
+# Build context for every backend image is apps/backend (see infra/docker-compose.yml).
+# Local build output of the shared package must never reach an image: pip would install the stale copy.
+common/build/
+**/*.egg-info/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/.venv/
+**/tests/

@@ -1,0 +1,10 @@
+# Gateway facts the bookings team's plain OpenAPI spec doesn't carry. Applied to a pipeline copy of the spec only.
+_format_version: "1.0"
+patches:
+  - selectors: ["$"]
+    values:
+      x-kong-name: bookings
+      servers:
+        - url: http://bookings-svc:8000
+      x-kong-route-defaults:
+        protocols: [http, https]

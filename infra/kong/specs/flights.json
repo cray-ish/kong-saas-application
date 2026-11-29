@@ -1,0 +1,584 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TripNest Flights API",
+    "description": "Search flights between real airports and look up flight details. Prices are in USD, per passenger.",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/flights": {
+      "get": {
+        "tags": [
+          "flights"
+        ],
+        "summary": "Search flights",
+        "description": "One-way flights on a route and date that have seats for every passenger.",
+        "operationId": "search_flights",
+        "parameters": [
+          {
+            "name": "origin",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 3,
+              "pattern": "^[A-Za-z]{3}$",
+              "description": "Origin IATA code",
+              "examples": [
+                "DXB"
+              ],
+              "title": "Origin"
+            },
+            "description": "Origin IATA code"
+          },
+          {
+            "name": "destination",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 3,
+              "pattern": "^[A-Za-z]{3}$",
+              "description": "Destination IATA code",
+              "examples": [
+                "LHR"
+              ],
+              "title": "Destination"
+            },
+            "description": "Destination IATA code"
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Departure date in the origin's local time",
+              "title": "Date"
+            },
+            "description": "Departure date in the origin's local time"
+          },
+          {
+            "name": "passengers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 9,
+              "minimum": 1,
+              "default": 1,
+              "title": "Passengers"
+            }
+          },
+          {
+            "name": "fare_class",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/FareClass"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only flights with seats in this fare class",
+              "title": "Fare Class"
+            },
+            "description": "Only flights with seats in this fare class"
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FlightSort",
+              "default": "price"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_FlightOut_"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/flights/{flight_id}": {
+      "get": {
+        "tags": [
+          "flights"
+        ],
+        "summary": "Get a flight",
+        "operationId": "get_flight",
+        "parameters": [
+          {
+            "name": "flight_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Flight Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlightOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/airports": {
+      "get": {
+        "tags": [
+          "airports"
+        ],
+        "summary": "Find airports",
+        "operationId": "search_airports",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "IATA code, city or airport name",
+              "examples": [
+                "dub"
+              ],
+              "title": "Q"
+            },
+            "description": "IATA code, city or airport name"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 20,
+              "minimum": 1,
+              "default": 10,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AirportOut"
+                  },
+                  "title": "Response Search Airports"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AirlineOut": {
+        "properties": {
+          "iata": {
+            "type": "string",
+            "title": "Iata",
+            "examples": [
+              "EK"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Emirates"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "iata",
+          "name"
+        ],
+        "title": "AirlineOut"
+      },
+      "AirportOut": {
+        "properties": {
+          "iata": {
+            "type": "string",
+            "title": "Iata",
+            "examples": [
+              "DXB"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Dubai International Airport"
+            ]
+          },
+          "city": {
+            "type": "string",
+            "title": "City",
+            "examples": [
+              "Dubai"
+            ]
+          },
+          "country": {
+            "type": "string",
+            "title": "Country",
+            "description": "ISO 3166-1 alpha-2 country code",
+            "examples": [
+              "AE"
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone",
+            "description": "IANA time zone",
+            "examples": [
+              "Asia/Dubai"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "iata",
+          "name",
+          "city",
+          "country",
+          "timezone"
+        ],
+        "title": "AirportOut"
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "details": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorBody"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBody"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse"
+      },
+      "FareClass": {
+        "type": "string",
+        "enum": [
+          "ECONOMY",
+          "PREMIUM_ECONOMY",
+          "BUSINESS"
+        ],
+        "title": "FareClass"
+      },
+      "FareOut": {
+        "properties": {
+          "fare_class": {
+            "$ref": "#/components/schemas/FareClass"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price",
+            "description": "Price per passenger",
+            "examples": [
+              "642.00"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "examples": [
+              "USD"
+            ]
+          },
+          "seats_available": {
+            "type": "integer",
+            "title": "Seats Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fare_class",
+          "price",
+          "currency",
+          "seats_available"
+        ],
+        "title": "FareOut"
+      },
+      "FlightOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "flight_number": {
+            "type": "string",
+            "title": "Flight Number",
+            "examples": [
+              "EK001"
+            ]
+          },
+          "airline": {
+            "$ref": "#/components/schemas/AirlineOut"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/AirportOut"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/AirportOut"
+          },
+          "departure_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Departure At",
+            "description": "Departure time (UTC). Use origin.timezone for local time."
+          },
+          "arrival_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Arrival At",
+            "description": "Arrival time (UTC). Use destination.timezone for local time."
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "title": "Duration Minutes"
+          },
+          "distance_km": {
+            "type": "integer",
+            "title": "Distance Km"
+          },
+          "aircraft": {
+            "type": "string",
+            "title": "Aircraft",
+            "examples": [
+              "Airbus A380-800"
+            ]
+          },
+          "fares": {
+            "items": {
+              "$ref": "#/components/schemas/FareOut"
+            },
+            "type": "array",
+            "title": "Fares"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "flight_number",
+          "airline",
+          "origin",
+          "destination",
+          "departure_at",
+          "arrival_at",
+          "duration_minutes",
+          "distance_km",
+          "aircraft",
+          "fares"
+        ],
+        "title": "FlightOut"
+      },
+      "FlightSort": {
+        "type": "string",
+        "enum": [
+          "price",
+          "departure",
+          "duration"
+        ],
+        "title": "FlightSort"
+      },
+      "Page_FlightOut_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FlightOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "Page[FlightOut]"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "flights",
+      "description": "Flight search and details"
+    },
+    {
+      "name": "airports",
+      "description": "Airport lookup"
+    }
+  ]
+}

@@ -133,17 +133,17 @@ Kong Admin API (:8001), Kong Manager (:8002), Grafana and Prometheus are **local
 
 ## 6. Demo running order (35 min)
 
-Each beat follows the same pattern: **stakeholder message → break it → apply the Kong config → run it again.** Each act has a ready-made decK state (`make actN`).
+Each beat follows the same pattern: **stakeholder message → break it → apply the Kong config → run it again.** Kong is configured with **Terraform** (`infra/kong/`); each act is one variable: `make act N=3` puts the gateway exactly into that act's state.
 
 | Time | Act | Trigger | Kong features | Aha moment |
 |---|---|---|---|---|
 | 0–3 | **Intro** (slides) | — | — | Meet TripNest, its customers, the architecture |
-| 3–6 | **1. Launch day** | Dev lead: "every team rebuilds the plumbing" | Services/Routes **generated from the OpenAPI specs** (`deck file openapi2kong`), decK + Git, Kong Manager, secrets via Vault references | Three teams' specs become one front door from one command |
-| 6–11 | **2. We went viral** | SRE: "a bot is scraping prices and flights-svc is melting" | `rate-limiting-advanced` (Redis), `proxy-cache-advanced`, upstream LB + active health checks | Search latency from ~250ms to ~5ms; **kill a flights replica live** and there are zero errors |
-| 11–17 | **3. Identity & partners** | CISO: "bookings is wide open!" + BizDev: "partners want tiers" | Keycloak + `openid-connect` (traveler login + client-credentials), ACL from Keycloak groups, consumer groups with per-tier limits, `oas-validation`, protected `/developers` portal | The same API call behaves differently for the Free and Premium tokens; the Free developer **can't see the Bookings docs** |
+| 3–6 | **1. Launch day** | Dev lead: "every team rebuilds the plumbing" | Services/Routes **generated from each team's OpenAPI spec** (`deck file openapi2kong` → `deck file kong2tf` → Terraform), gateway as code reviewed in PRs, Kong Manager, secrets via the env Vault, Prometheus + OpenTelemetry on from day one | Three teams' specs become one front door: one route per operation, from one command |
+| 6–11 | **2. We went viral** | SRE: "a bot is scraping prices and flights-svc is melting" | `bot-detection`, `rate-limiting-advanced` (Redis), `proxy-cache-advanced`, upstream LB + active health checks, `canary` (10% to flights v2) | Scraper blocked by User-Agent · search latency from ~250ms to ~5ms · **kill a flights replica live** and there are zero errors · v2 gets 10% and falls back to v1 if it dies |
+| 11–17 | **3. Identity & partners** | CISO: "bookings is wide open!" + BizDev: "partners want tiers" | Keycloak + `openid-connect` (traveler login + client-credentials), ACL from Keycloak groups, consumer groups with per-tier limits, `oas-validation`, protected `/developers` portal, one booking traced end to end in Jaeger (OpenTelemetry) | The same API call behaves differently for the Free and Premium tokens; the Free developer **can't see the Bookings docs**; moving a partner to Premium in Keycloak changes their limits with no gateway change |
 | 17–21 | **4. We added AI** | Dev lead: "three teams, three LLM SDKs, keys everywhere" | `ai-proxy`, provider switch OpenAI → DeepSeek → Qwen, `ai-prompt-decorator` | Changing the model is a config change; the app keeps running |
-| 21–30 | **5. AI goes wrong** | CISO: "PII is going to LLMs" + CFO: "our AI bill!" | `ai-prompt-guard` / `ai-semantic-prompt-guard`, `ai-sanitizer`, `ai-rate-limiting-advanced` (token budgets per tier), `ai-semantic-cache`, `ai-proxy-advanced` (fallback + semantic routing), AI metrics | Jailbreak blocked · passport redacted · a reworded question is answered from the cache at $0 · break OpenAI and Qwen answers |
-| 30–34 | **Finale: agents** | CEO: "can AI agents book trips through us?" | AI MCP Proxy (REST APIs → MCP tools), OAuth on MCP, the client's LLM calls through the AI Gateway | A real MCP client books a real trip, and **both its tool calls and its LLM calls are governed by Kong** |
+| 21–30 | **5. AI goes wrong** | CISO: "PII is going to LLMs" + CFO: "our AI bill!" | `ai-prompt-guard` / `ai-semantic-prompt-guard`, `ai-sanitizer`, `ai-rate-limiting-advanced` (token budgets per tier), `ai-semantic-cache`, `ai-proxy-advanced` (priority fallback OpenAI → DeepSeek → Qwen), AI metrics | Jailbreak blocked · passport redacted · a reworded question is answered from the cache at $0 · break OpenAI and Qwen answers |
+| 30–34 | **6. Finale: agents** | CEO: "can AI agents book trips through us?" | AI MCP Proxy (REST APIs → MCP tools), OAuth on MCP, the client's LLM calls through the AI Gateway | A real MCP client books a real trip, and **both its tool calls and its LLM calls are governed by Kong** |
 | 34–35 | **Close** (slides) | — | — | "What's in the services vs. what's in Kong" |
 
 **Grafana stays on screen throughout the demo**: requests, 429s, p95 latency, upstream health, LLM tokens, LLM cost, cache hit rate.
@@ -181,31 +181,38 @@ Each beat follows the same pattern: **stakeholder message → break it → apply
 ```
 kong-saas-application/
 ├── PLAN.md
-├── docker-compose.yml
-├── .env.example                 # license path, LLM keys, PUBLIC_URL
-├── Makefile                     # up, down, reset, seed, actN, tunnel, slides
-├── services/
-│   ├── flights/                 # FastAPI app, models, alembic/, seed/
-│   ├── hotels/
-│   ├── bookings/
-│   └── shared/                  # common FastAPI bits (health, identity headers, logging)
-├── db/init/                     # creates 3 DBs + per-service users
-├── keycloak/realm-tripnest.json # realm, clients, groups, users
-├── web/                         # TripNest UI
-├── developers/                  # Swagger UI multi-spec + published specs
-├── kong/
-│   ├── specs/                   # OpenAPI specs (exported from services)
-│   ├── act1.yaml … act5.yaml    # cumulative decK states
-│   └── finale-mcp.yaml
-├── observability/               # prometheus.yml, Grafana dashboard JSON
+├── README.md
+├── Makefile                         # entry point: up, down, reset, act N=…, specs, kong-generate, kong-validate, tunnel, slides
+├── apps/
+│   ├── backend/
+│   │   ├── common/                  # shared FastAPI package (health, identity headers, logging, errors)
+│   │   ├── flights/                 # FastAPI app, models, alembic/, seed/
+│   │   ├── hotels/
+│   │   └── bookings/
+│   └── frontend/
+│       ├── web/                     # TripNest UI (React + Vite)
+│       └── developers/              # Swagger UI multi-spec + published specs
+├── infra/
+│   ├── docker-compose.yml
+│   ├── .env.example                 # license path, LLM keys, PUBLIC_URL (copy to infra/.env)
+│   ├── db/init/                     # creates 3 DBs + per-service users
+│   ├── keycloak/realm-tripnest.json # realm, clients, groups, users
+│   ├── kong/                        # Terraform (Kong/kong-gateway provider): one file per act, `var.act` = 1…6
+│   │   ├── specs/                   # OpenAPI specs exported from the services (make specs)
+│   │   ├── apiops/                  # openapi2kong pipeline + per-API patches (make kong-generate)
+│   │   ├── openapi.generated.tf     # services + routes generated from the specs
+│   │   └── act1-launch.tf … act6-agents.tf
+│   ├── observability/               # prometheus.yml, Grafana dashboard JSON
+│   ├── tunnel/                      # tunnel start script
+│   └── scripts/                     # smoke.sh and other stack checks
 ├── demo/
-│   ├── scripts/                 # act2-attack.sh, act2-fix.sh, …
-│   └── triggers/                # stakeholder message cards
+│   ├── scripts/                     # act2-attack.sh, act2-fix.sh, …
+│   └── triggers/                    # stakeholder message cards
 ├── slides/
 │   ├── slides.excalidraw
 │   └── presenter.html
 └── docs/
-    ├── RUN-SHEET.md             # minute-by-minute script + talking points
+    ├── RUN-SHEET.md                 # minute-by-minute script + talking points
     └── TROUBLESHOOTING.md
 ```
 
@@ -219,7 +226,7 @@ kong-saas-application/
 | 1 | Infra skeleton | docker-compose with Kong, both Postgres instances, Redis, Keycloak, Prometheus, Grafana | `make up` → all healthy |
 | 2 | Services | 3 FastAPI services, migrations, real seed data, holds/compensation logic, tests | Booking flow passes end to end directly against the services |
 | 3 | Identity | Keycloak realm import (clients, groups, users), token claims mapped for Kong | Tokens contain `groups`, `sub`, `client_id` |
-| 4 | Kong acts 1–3 | decK states, openapi2kong, OIDC/ACL/tiers, OAS validation, `/developers` | Each act's break/fix script behaves as expected |
+| 4 | Kong acts 1–3 | Terraform acts 1–3 (written, plans cleanly for every act): openapi2kong → kong2tf pipeline, routing, traffic, canary, bot detection, OTel, OIDC/ACL/tiers, OAS validation, `/developers` | Each act's break/fix script behaves as expected |
 | 5 | Kong acts 4–5 | AI routes, guards, sanitizer + PII service, token limits, semantic cache, fallback | Each AI beat behaves as expected with all 3 providers |
 | 6 | Finale | MCP proxy config, OAuth on `/mcp`, MCP client wired to Kong for both tools and LLM | The client books a real trip |
 | 7 | Front ends | TripNest web UI + developers portal | Login → search → book → chat works in the browser |
@@ -237,7 +244,7 @@ kong-saas-application/
 | An LLM provider fails mid-demo | 3-provider fallback chain (that's also a demo beat) |
 | LLM output varies | Low temperature + pre-tested prompts |
 | **The tunnel URL changes → Keycloak issuer/redirects break** | Use a stable tunnel hostname (see decision A) and one `PUBLIC_URL` variable that drives Keycloak + Kong + the front ends |
-| Act state gets messed up live | `make actN` restores the exact state; `make reset` re-seeds the DBs |
+| Act state gets messed up live | `make act N=…` restores the exact state (Terraform converges); `make reset` re-seeds the DBs |
 | Laptop resources | Stated RAM requirement; images pulled and warmed up beforehand |
 | Trial license expiry | Check the expiry date against the demo date |
 | Venue network | Recorded backup video of the full run |

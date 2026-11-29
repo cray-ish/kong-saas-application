@@ -1,0 +1,10 @@
+# Gateway facts the flights team's plain OpenAPI spec doesn't carry. Applied to a pipeline copy of the spec only.
+_format_version: "1.0"
+patches:
+  - selectors: ["$"]
+    values:
+      x-kong-name: flights
+      servers:
+        - url: http://flights-upstream:8000 # Kong upstream with the replicas (act1-launch.tf)
+      x-kong-route-defaults:
+        protocols: [http, https]

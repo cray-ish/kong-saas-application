@@ -1,0 +1,106 @@
+# =======================================================================================
+# Act 2: We went viral
+# "A bot is scraping our prices, flights-svc is melting, and we need to ship flights v2 safely."
+# Health checks switch on in act1-launch.tf (upstream "flights").
+# =======================================================================================
+
+# Plugins attach to the services generated from the OpenAPI specs, so they cover every operation, including
+# operations a team adds later.
+locals {
+  search_services = {
+    flights = kong-gateway_service.flights.id
+    hotels  = kong-gateway_service.hotels.id
+  }
+}
+
+# ---- Block known scrapers before they cost us anything --------------------------------
+resource "kong-gateway_plugin_bot_detection" "search" {
+  for_each = local.on.traffic ? local.search_services : {}
+
+  service = { id = each.value }
+  config  = { deny = var.bot_deny_patterns }
+  tags    = local.tags
+}
+
+# ---- Per-IP limit for everyone without a token (plans take over in act 3) -------------
+resource "kong-gateway_plugin_rate_limiting_advanced" "search_anonymous" {
+  for_each = local.on.traffic ? local.search_services : {}
+
+  service = { id = each.value }
+  config = {
+    limit               = [var.anonymous_requests_per_minute]
+    window_size         = [60]
+    window_type         = "sliding"
+    identifier          = "ip"
+    namespace           = "anonymous-${each.key}"
+    strategy            = "redis"
+    sync_rate           = 0
+    redis               = local.redis
+    hide_client_headers = false
+    error_message       = "Slow down: anonymous search is limited to ${var.anonymous_requests_per_minute} requests per minute. Sign in or get a partner plan for more."
+  }
+  tags = local.tags
+}
+
+# ---- Cache flight search: same route + date + filters = same answer for 60 s ----------
+resource "kong-gateway_plugin_proxy_cache_advanced" "flights" {
+  count = local.on.traffic ? 1 : 0
+
+  service = { id = kong-gateway_service.flights.id }
+  config = {
+    strategy       = "memory"
+    cache_ttl      = 60
+    request_method = ["GET", "HEAD"]
+    response_code  = [200]
+    content_type   = ["application/json"]
+    response_headers = {
+      age            = true
+      x_cache_status = true
+      x_cache_key    = false
+    }
+  }
+  tags = local.tags
+}
+
+# ---- Canary: send a slice of flight traffic to v2 -------------------------------------
+resource "kong-gateway_upstream" "flights_v2" {
+  count = local.on.traffic ? 1 : 0
+
+  name      = "flights-v2-upstream"
+  algorithm = "round-robin"
+  tags      = local.tags
+
+  # Canary fallback needs health information: if v2 is down, its share goes back to v1.
+  healthchecks = {
+    active = {
+      type        = "http"
+      http_path   = "/health"
+      timeout     = 1
+      concurrency = 10
+      healthy     = { interval = 2, successes = 1, http_statuses = [200] }
+      unhealthy   = { interval = 2, http_failures = 2, tcp_failures = 1, timeouts = 2, http_statuses = [500, 502, 503, 504] }
+    }
+  }
+}
+
+resource "kong-gateway_target" "flights_v2" {
+  for_each = local.on.traffic ? toset(var.flights_v2_targets) : toset([])
+
+  upstream_id = kong-gateway_upstream.flights_v2[0].id
+  target      = each.value
+  weight      = 100
+  tags        = local.tags
+}
+
+resource "kong-gateway_plugin_canary" "flights_v2" {
+  count = local.on.traffic ? 1 : 0
+
+  service = { id = kong-gateway_service.flights.id }
+  config = {
+    upstream_host     = kong-gateway_upstream.flights_v2[0].name
+    percentage        = var.canary_percentage
+    hash              = "none" # every request rolls the dice, so the split is visible in a quick loop
+    upstream_fallback = true
+  }
+  tags = local.tags
+}
