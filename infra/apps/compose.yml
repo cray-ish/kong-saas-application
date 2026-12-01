@@ -1,0 +1,117 @@
+# TripNest stack: apps. The flights, hotels and bookings services (with their migrate + seed jobs) and the web front end.
+#
+#   make up-apps      start it (starts the data stack first: the init jobs need app-db)
+#   make down-apps    stop it                                      make reset    wipe bookings, re-seed flights + hotels
+#
+# Traces and logs go to otel-collector (observability stack) when it runs; without it the services still work.
+
+name: tripnest-apps
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+    start_period: 5s
+
+x-flights: &flights
+  build: { context: ../../apps/backend, dockerfile: flights/Dockerfile }
+  image: tripnest/flights-svc:local
+  environment:
+    DATABASE_URL: postgresql+psycopg://flights_svc:${FLIGHTS_DB_PASSWORD:-flights-local}@app-db:5432/flights_db
+    GDS_LATENCY_MS: ${GDS_LATENCY_MS:-200}
+    SERVICE_VERSION: "1.0.0" # sent back as X-Service-Version
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318 # traces + logs (tripnest_common.telemetry)
+
+x-hotels: &hotels
+  build: { context: ../../apps/backend, dockerfile: hotels/Dockerfile }
+  image: tripnest/hotels-svc:local
+  environment:
+    DATABASE_URL: postgresql+psycopg://hotels_svc:${HOTELS_DB_PASSWORD:-hotels-local}@app-db:5432/hotels_db
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+x-bookings: &bookings
+  build: { context: ../../apps/backend, dockerfile: bookings/Dockerfile }
+  image: tripnest/bookings-svc:local
+  environment:
+    DATABASE_URL: postgresql+psycopg://bookings_svc:${BOOKINGS_DB_PASSWORD:-bookings-local}@app-db:5432/bookings_db
+    FLIGHTS_SERVICE_URL: http://flights-svc:8000
+    HOTELS_SERVICE_URL: http://hotels-svc:8000
+    PASSPORT_ENCRYPTION_KEY: ${PASSPORT_ENCRYPTION_KEY:-OoN9uzh7iUiU-xpWVjmbyZB2ZEurxqYED9LaOK6W_jg=}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+services:
+  # --- One-shot jobs: migrate + seed (idempotent). app-db lives in the data stack, which must be healthy first. ---
+  flights-init:
+    <<: *flights
+    command: ["python", "-m", "app.cli", "init"]
+
+  hotels-init:
+    <<: *hotels
+    command: ["python", "-m", "app.cli", "init"]
+
+  bookings-init:
+    <<: *bookings
+    command: ["python", "-m", "app.cli", "init"]
+
+  # --- Services ---------------------------------------------------------------------------
+  flights-svc-1:
+    <<: [*flights, *service-defaults]
+    ports: ["127.0.0.1:8101:8000"]
+    networks: { default: { aliases: [flights-svc] } }  # both replicas answer to "flights-svc"
+    depends_on: { flights-init: { condition: service_completed_successfully } }
+
+  flights-svc-2:
+    <<: [*flights, *service-defaults]
+    ports: ["127.0.0.1:8102:8000"]
+    networks: { default: { aliases: [flights-svc] } }
+    depends_on: { flights-init: { condition: service_completed_successfully } }
+
+  # The canary target (act 2): same code, reports version 2.0.0. Not on the flights-svc alias, so only Kong's canary
+  # sends it traffic; bookings keeps holding seats through v1.
+  flights-svc-v2:
+    <<: [*flights, *service-defaults]
+    environment:
+      DATABASE_URL: postgresql+psycopg://flights_svc:${FLIGHTS_DB_PASSWORD:-flights-local}@app-db:5432/flights_db
+      GDS_LATENCY_MS: ${GDS_LATENCY_MS:-200}
+      SERVICE_VERSION: "2.0.0"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    ports: ["127.0.0.1:8103:8000"]
+    depends_on: { flights-init: { condition: service_completed_successfully } }
+
+  hotels-svc:
+    <<: [*hotels, *service-defaults]
+    ports: ["127.0.0.1:8201:8000"]
+    depends_on: { hotels-init: { condition: service_completed_successfully } }
+
+  bookings-svc:
+    <<: [*bookings, *service-defaults]
+    ports: ["127.0.0.1:8301:8000"]
+    depends_on:
+      bookings-init: { condition: service_completed_successfully }
+      flights-svc-1: { condition: service_healthy }
+      flights-svc-2: { condition: service_healthy }
+      hotels-svc: { condition: service_healthy }
+
+  # --- Front end --------------------------------------------------------------------------
+  web:
+    build: ../../apps/frontend/web
+    image: tripnest/web:local
+    restart: unless-stopped
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      flights-svc-1: { condition: service_healthy }
+      flights-svc-2: { condition: service_healthy }
+      hotels-svc: { condition: service_healthy }
+      bookings-svc: { condition: service_healthy }
+
+networks:
+  default:
+    name: tripnest
+    external: true

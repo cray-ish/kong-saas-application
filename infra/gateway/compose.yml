@@ -1,0 +1,79 @@
+# TripNest stack: gateway. The Kong hybrid data plane (managed from Konnect) and the backends its plugins call.
+#
+#   make kong-up      start it, connected to the Konnect control plane (after make act N=…)
+#   make kong-down    stop it (the configuration stays in Konnect)
+#
+# Kong's configuration is Terraform in kong/ and lives in Konnect; nothing is configured on these containers directly.
+# Kong reaches the other stacks (apps, identity, observability) by name over the shared `tripnest` network.
+
+name: tripnest-gateway
+
+services:
+  # `make kong-up` writes the Konnect endpoints to ../secrets and passes the data plane certificate + key in
+  # KONNECT_DP_CERT / KONNECT_DP_KEY. The configuration (and the Enterprise entitlements) come from the control plane.
+  kong:
+    image: kong/kong-gateway:3.16.0.3
+    restart: unless-stopped
+    env_file:
+      - path: ../secrets/konnect-dp.env
+        required: false
+      - path: ../secrets/demo.env # TRIPNEST_DEVELOPERS_CLIENT_SECRET, TRIPNEST_SESSION_SECRET
+        required: false
+    environment:
+      KONG_ROLE: data_plane
+      KONG_DATABASE: "off"
+      KONG_KONNECT_MODE: "on"
+      KONG_VITALS: "off"
+      KONG_CLUSTER_MTLS: pki
+      KONG_CLUSTER_CERT: ${KONNECT_DP_CERT:-}
+      KONG_CLUSTER_CERT_KEY: ${KONNECT_DP_KEY:-}
+      KONG_LUA_SSL_TRUSTED_CERTIFICATE: system
+      KONG_NGINX_WORKER_PROCESSES: "2" # plenty for a laptop demo (the default is one per CPU)
+      # Re-resolve service names every few seconds: a rebuilt container gets a new IP, and the defaults would keep
+      # routing to the old one (connection refused, 502) for minutes.
+      KONG_DNS_VALID_TTL: "5"
+      KONG_DNS_STALE_TTL: "5"
+      KONG_RESOLVER_VALID_TTL: "5"
+      KONG_RESOLVER_STALE_TTL: "5"
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_STATUS_LISTEN: 0.0.0.0:8100 # /metrics for Prometheus, /status for health
+      KONG_TRACING_INSTRUMENTATIONS: all
+      KONG_TRACING_SAMPLING_RATE: "1.0"
+      # Secrets for the env vault ({vault://tripnest/...}), from infra/.env. Empty until you add them.
+      TRIPNEST_OPENAI_AUTH_HEADER: ${TRIPNEST_OPENAI_AUTH_HEADER:-}
+      TRIPNEST_DEEPSEEK_AUTH_HEADER: ${TRIPNEST_DEEPSEEK_AUTH_HEADER:-}
+      TRIPNEST_DASHSCOPE_AUTH_HEADER: ${TRIPNEST_DASHSCOPE_AUTH_HEADER:-}
+      TRIPNEST_KONNECT_METERING_TOKEN: ${TRIPNEST_KONNECT_METERING_TOKEN:-}
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    ports:
+      - "127.0.0.1:8000:8000" # the one public entrance (the tunnel points here later)
+      - "127.0.0.1:8100:8100"
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    depends_on: [redis, pii-service]
+
+  # Redis Stack: shared rate-limit counters (act 2+) and the vector store for the semantic cache / guard (act 5).
+  redis:
+    image: redis/redis-stack-server:7.4.0-v8
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Kong's PII anonymizer for ai-sanitizer (act 5). English model only: 1 GB instead of the 12 GB all-language image.
+  pii-service:
+    image: kong/ai-pii-service:v0.4.0-en
+    restart: unless-stopped
+    environment:
+      GUNICORN_WORKERS: "1"
+
+networks:
+  default:
+    name: tripnest
+    external: true

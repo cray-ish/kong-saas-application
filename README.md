@@ -2,21 +2,34 @@
 
 A small but real travel-booking SaaS, built as the backdrop for a Kong API Gateway + AI Gateway demo.
 See [PLAN.md](PLAN.md) for the demo storyline. The services, web app and runtime stack run on the laptop; Kong runs as a
-data plane on the laptop, managed from **Konnect** (control plane, region `sg`) with Terraform ([infra/kong](infra/kong/README.md)).
+data plane on the laptop, managed from **Konnect** (control plane, region `sg`) with Terraform ([infra/gateway/kong](infra/gateway/kong/README.md)).
 
 ## Run it
 
 Requires Docker with Compose v2, and `infra/.env` with your `KONNECT_TOKEN` (see `infra/.env.example`).
 
 ```bash
-make up              # services, web, Keycloak, Redis, PII service, Jaeger, Prometheus, Grafana (generates demo secrets)
+make up              # data, apps, identity and observability stacks (or one at a time, below)
 make act N=1         # configure Kong in Konnect for act 1 (first run also creates the control plane)
 make kong-up         # start the local Kong data plane → http://localhost:8000
 make passwords       # demo logins (alice, mallory, partner developers, Keycloak + Grafana admin)
 make act N=2         # move the story on; each act waits until Kong has the new configuration
 make reset           # wipe bookings, re-seed flights & hotels (before each rehearsal)
-make down            # stop (make clean also deletes data)
+make down            # stop every stack (make clean also deletes data)
 ```
+
+The runtime is split into **stacks**, one compose project each, all on the shared `tripnest` Docker network so they
+reach each other by service name. Start, stop and watch them one at a time:
+
+| Stack | Compose file | Containers | Commands |
+|---|---|---|---|
+| data | `infra/data/compose.yml` | Postgres (`app-db`) | `make up-data` · `make down-data` |
+| apps | `infra/apps/compose.yml` | flights ×2 (+ v2), hotels, bookings, their init jobs, web | `make up-apps` (starts data first) · `make down-apps` |
+| identity | `infra/identity/compose.yml` | Keycloak | `make up-identity` · `make down-identity` |
+| observability | `infra/observability/compose.yml` | OTel Collector, Jaeger, Loki, Prometheus, Grafana | `make up-observability` · `make down-observability` |
+| gateway | `infra/gateway/compose.yml` | Kong data plane, Redis Stack, PII service | `make kong-up` · `make kong-down` |
+
+`make ps` shows every stack; `make logs-<stack>` follows one (`make logs` follows all).
 
 First start takes a few minutes: images download and the flights database is seeded with ~190k flights.
 
@@ -27,13 +40,14 @@ First start takes a few minutes: images download and the flights database is see
 | Konnect: configuration, data plane, analytics | cloud.konghq.com › Gateway Manager › `tripnest` |
 | Grafana dashboard "TripNest × Kong" | http://localhost:3000 |
 | Jaeger traces | http://localhost:16686 |
+| Logs (Loki) | Grafana › Explore › Loki, e.g. `{service_name="bookings-svc"}` |
 | Keycloak admin console (realm `tripnest`) | http://localhost:8180/auth/admin |
 | Prometheus | http://localhost:9090 |
 | Service API docs (direct, for development) | flights :8101/:8102 (v2 :8103) · hotels :8201 · bookings :8301 → `/docs` |
 | Postgres | `localhost:5433` (user `postgres`) |
 
 Demo secrets (passwords, client secrets) are generated per laptop into `infra/secrets/` (git-ignored); the repo holds
-only the Keycloak realm template (`infra/keycloak/`).
+only the Keycloak realm template (`infra/identity/keycloak/`).
 
 ## Architecture
 
@@ -69,8 +83,13 @@ So the app works unchanged in every act, and no service code changes when Kong t
 ```
 apps/backend/    FastAPI services: common (shared package), flights, hotels, bookings
 apps/frontend/   web (TripNest UI)
-infra/           docker-compose.yml, db init scripts, smoke test, .env.example (copy to infra/.env)
-infra/kong/      Kong gateway config as Terraform: routes generated from the OpenAPI specs, one file per demo act
+infra/                .env.example (copy to infra/.env), secrets/ (generated), scripts/ (smoke test, helpers)
+infra/data/           stack: Postgres (postgres/init creates the service databases)
+infra/apps/           stack: the services and the web front end
+infra/identity/       stack: Keycloak (keycloak/ holds the realm template)
+infra/observability/  stack: otel-collector/, jaeger, loki/, prometheus/, grafana/ (one folder per tool's config)
+infra/gateway/        stack: Kong data plane, Redis, PII service
+infra/gateway/kong/   Kong gateway config as Terraform: routes generated from the OpenAPI specs, one file per demo act
 Makefile         run everything from the repo root
 ```
 
@@ -89,8 +108,23 @@ app/
 alembic/        migrations
 ```
 
-Shared plumbing (JSON logs, request IDs, error format, identity, health checks) lives in `apps/backend/common`.
+Shared plumbing (JSON logs, request IDs, error format, identity, health checks, telemetry) lives in `apps/backend/common`.
 Every error has the same shape: `{"error": {"code", "message", "request_id", "details"}}`.
+
+### Traces and logs
+
+Kong and the services send traces and logs over OTLP to the **OpenTelemetry Collector** (`otel-collector:4318`),
+which forwards traces to **Jaeger** and logs to **Loki**:
+
+- **Kong** (`opentelemetry` plugin, act 1+): a span per request with its plugins' timings, an access-log record per
+  request, and its own errors. It starts the trace and passes it on (W3C `traceparent`), and returns `X-Trace-Id`.
+- **Services** (`tripnest_common/telemetry.py`): a span per request, per SQL statement and per call to another service,
+  so a booking shows Kong → bookings-svc → flights-svc / hotels-svc → Postgres in one trace. Every log line carries the
+  trace and span IDs. `X-Request-ID` is the trace ID too, unless the caller sent one.
+- **Grafana** links the two: in a Jaeger trace, *Logs for this span* opens that trace's logs from every service; in
+  Loki, each line's *Open trace in Jaeger* link opens its trace.
+
+Telemetry is on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (compose sets it), so tests and the CLI run without it.
 
 **Smart search** (flights page): travelers describe a trip in plain English; the app sends it to Kong's AI Gateway
 (`/ai/chat`, act 4 onward), checks the answer (`features/smartsearch/intent.ts`, tested with `make web-test`) and

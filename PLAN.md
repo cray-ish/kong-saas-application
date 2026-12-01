@@ -118,6 +118,7 @@ Kong is configured in **Konnect** (Gateway Manager replaces Kong Manager; there'
 | `redis` (Redis Stack) | Rate-limit counters + vector store (semantic cache/guard) | internal |
 | `pii-service` | Kong AI PII anonymizer (backs `ai-sanitizer`) | internal |
 | `prometheus`, `grafana` | Metrics + live dashboard (incl. AI tokens/cost) | localhost |
+| `otel-collector`, `jaeger`, `loki` | OTLP in from Kong and the services; traces → Jaeger, logs → Loki, linked by trace ID in Grafana | localhost |
 | `tunnel` | Public HTTPS URL for Kong :8000 | outbound only |
 | Konnect Metering & Billing (SaaS) | Receives usage events, prices them against plans, builds invoices (act 6). The one SaaS piece | outbound from Kong |
 | MCP client (see §9) | Real MCP client for the finale | localhost |
@@ -134,7 +135,7 @@ Kong is configured in **Konnect** (Gateway Manager replaces Kong Manager; there'
 
 ## 6. Demo running order (35 min)
 
-Each beat follows the same pattern: **stakeholder message → break it → apply the Kong config → run it again.** Kong is configured with **Terraform** (`infra/kong/`); each act is one variable: `make act N=3` puts the gateway exactly into that act's state.
+Each beat follows the same pattern: **stakeholder message → break it → apply the Kong config → run it again.** Kong is configured with **Terraform** (`infra/gateway/kong/`); each act is one variable: `make act N=3` puts the gateway exactly into that act's state.
 
 | Time | Act | Trigger | Kong features | Aha moment |
 |---|---|---|---|---|
@@ -195,17 +196,24 @@ kong-saas-application/
 │       ├── web/                     # TripNest UI (React + Vite)
 │       └── developers/              # Swagger UI multi-spec + published specs
 ├── infra/
-│   ├── docker-compose.yml
 │   ├── .env.example                 # Konnect token, LLM keys, secrets (copy to infra/.env)
 │   ├── secrets/                     # data plane key + cert, Konnect endpoints (git-ignored)
-│   ├── db/init/                     # creates 3 DBs + per-service users
-│   ├── keycloak/realm-tripnest.json # realm, clients, groups, users
-│   ├── kong/                        # Terraform (Kong/konnect provider): control plane + one file per act, `var.act` = 1…7
-│   │   ├── specs/                   # OpenAPI specs exported from the services (make specs)
-│   │   ├── apiops/                  # openapi2kong pipeline + per-API patches (make kong-generate)
-│   │   ├── openapi.generated.tf     # services + routes generated from the specs
-│   │   └── act1-launch.tf … act6-agents.tf
-│   ├── observability/               # prometheus.yml, Grafana dashboard JSON
+│   ├── data/                        # stack: compose.yml (Postgres)
+│   │   └── postgres/init/           # creates 3 DBs + per-service users
+│   ├── apps/                        # stack: compose.yml (services + init jobs, web)
+│   ├── identity/                    # stack: compose.yml (Keycloak)
+│   │   └── keycloak/                # realm template: clients, groups, users
+│   ├── observability/               # stack: compose.yml (OTel Collector, Jaeger, Loki, Prometheus, Grafana)
+│   │   ├── otel-collector/          # collector pipeline config
+│   │   ├── loki/                    # Loki config
+│   │   ├── prometheus/              # scrape config
+│   │   └── grafana/                 # provisioning + dashboard JSON
+│   ├── gateway/                     # stack: compose.yml (Kong data plane, Redis Stack, PII service)
+│   │   └── kong/                    # Terraform (Kong/konnect provider): control plane + one file per act, `var.act` = 1…7
+│   │       ├── specs/               # OpenAPI specs exported from the services (make specs)
+│   │       ├── apiops/              # openapi2kong pipeline + per-API patches (make kong-generate)
+│   │       ├── openapi.generated.tf # services + routes generated from the specs
+│   │       └── act1-launch.tf … act7-agents.tf
 │   ├── tunnel/                      # tunnel start script
 │   └── scripts/                     # smoke.sh and other stack checks
 ├── demo/
@@ -228,10 +236,10 @@ kong-saas-application/
 | # | Phase | Output | Done when |
 |---|---|---|---|
 | 0 | Verify versions | ✅ Kong 3.16.0.3 data plane on Konnect; every plugin available in the Terraform provider schema | Plugin list matches this plan |
-| 1 | Infra skeleton | ✅ Compose: Kong data plane (Konnect), Postgres, Keycloak, Redis Stack, PII service, Jaeger, Prometheus, Grafana, flights v2 | `make up` → all healthy |
+| 1 | Infra skeleton | ✅ Compose: Kong data plane (Konnect), Postgres, Keycloak, Redis Stack, PII service, OTel Collector, Jaeger, Loki, Prometheus, Grafana, flights v2 | `make up` → all healthy |
 | 2 | Services | ✅ 3 FastAPI services, migrations, real seed data, holds/compensation logic, tests, `X-Service-Version` | Booking flow passes end to end directly against the services |
 | 3 | Identity | ✅ Realm template + per-laptop secrets; `groups`, `traveler_id`, `azp`; public issuer via Kong, internal backchannel; web app signs in with Keycloak (works in every act) | Tokens contain `groups`, `sub`, `client_id` |
-| 4 | Kong acts 1–3 | ✅ Applied and verified live (see infra/kong/README.md). Terraform acts 1–3: openapi2kong → kong2tf pipeline, routing, traffic, canary, bot detection, OTel, OIDC/ACL/tiers, OAS validation, `/developers` | Each act's break/fix script behaves as expected |
+| 4 | Kong acts 1–3 | ✅ Applied and verified live (see infra/gateway/kong/README.md). Terraform acts 1–3: openapi2kong → kong2tf pipeline, routing, traffic, canary, bot detection, OTel, OIDC/ACL/tiers, OAS validation, `/developers` | Each act's break/fix script behaves as expected |
 | 5 | Kong acts 4–5 | AI routes, guards, sanitizer + PII service, token limits, semantic cache, fallback | Each AI beat behaves as expected with all 3 providers |
 | 6 | Finale | MCP proxy config, OAuth on `/mcp`, MCP client wired to Kong for both tools and LLM | The client books a real trip |
 | 7 | Front ends | ✅ TripNest web UI (Keycloak login, smart search) · ⏳ developers portal | Login → search → book → chat works in the browser |

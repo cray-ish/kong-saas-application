@@ -32,7 +32,7 @@ def token() -> str:
 
 
 def control_plane_id() -> str | None:
-    state = INFRA / "kong" / "terraform.tfstate"
+    state = INFRA / "gateway" / "kong" / "terraform.tfstate"
     if not state.exists():
         return None
     for res in json.loads(state.read_text()).get("resources", []):
@@ -54,7 +54,7 @@ def node_hashes(cp: str) -> dict[str, str]:
 
 def kong_running() -> bool:
     out = subprocess.run(["docker", "ps", "--format", "{{.Names}}"], capture_output=True, text=True).stdout
-    return "tripnest-kong-1" in out.split()
+    return "tripnest-gateway-kong-1" in out.split()
 
 
 def main() -> None:
@@ -77,7 +77,7 @@ def main() -> None:
             return
         print(".", end="", flush=True)
         time.sleep(2)
-    print(" no new configuration seen (nothing changed, or check `docker logs tripnest-kong-1`).")
+    print(" no new configuration seen (nothing changed, or check `docker logs tripnest-gateway-kong-1`).")
 
 
 if __name__ == "__main__":

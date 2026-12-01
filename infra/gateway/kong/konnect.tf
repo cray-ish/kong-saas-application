@@ -6,7 +6,7 @@
 
 resource "konnect_gateway_control_plane" "tripnest" {
   name        = var.control_plane_name
-  description = "TripNest demo: services, AI Gateway and MCP, configured with Terraform (infra/kong)"
+  description = "TripNest demo: services, AI Gateway and MCP, configured with Terraform (infra/gateway/kong)"
   # A hybrid control plane: Konnect stores it as CLUSTER_TYPE_CONTROL_PLANE (CLUSTER_TYPE_HYBRID is accepted on create
   # but read back as CONTROL_PLANE, and any difference here forces Terraform to REPLACE the control plane).
   cluster_type = "CLUSTER_TYPE_CONTROL_PLANE"

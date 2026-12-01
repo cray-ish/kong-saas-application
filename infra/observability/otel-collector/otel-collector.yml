@@ -1,0 +1,49 @@
+# OpenTelemetry Collector: the one OTLP endpoint for the whole stack (otel-collector:4318 HTTP, :4317 gRPC).
+#
+#   Kong (opentelemetry plugin) ─┐                      ┌─► Jaeger  traces   (UI :16686, Grafana "Jaeger")
+#                                ├─► collector ─────────┤
+#   flights / hotels / bookings ─┘   (OTLP in)          └─► Loki    logs     (Grafana "Loki")
+#
+# Senders only know this address, so a tracing or logging backend can be swapped here without touching Kong or the
+# services. Kong and the services put the trace and span IDs on every log record; Loki keeps them as structured
+# metadata, which is what lets Grafana jump from a trace to its logs and back.
+
+receivers:
+  otlp:
+    protocols:
+      http: { endpoint: 0.0.0.0:4318 }
+      grpc: { endpoint: 0.0.0.0:4317 }
+
+processors:
+  memory_limiter: { check_interval: 1s, limit_mib: 256, spike_limit_mib: 64 }
+  batch: { timeout: 1s } # short, so traces and logs show up while you demo
+  # Kong's access log records every request and response header. It redacts Authorization itself but not cookies, and
+  # from act 3 the Keycloak and /developers session cookies pass through it. Drop anything that carries a credential.
+  transform/drop-credentials:
+    error_mode: ignore
+    log_statements:
+      - delete_matching_keys(log.attributes, "^http\\.(request|response)\\.header\\.(cookie|set[-_]cookie|proxy[-_]authorization|x[-_]api[-_]key|apikey)$")
+
+exporters:
+  otlp_grpc/jaeger:
+    endpoint: jaeger:4317
+    tls: { insecure: true }
+  otlp_http/loki:
+    endpoint: http://loki:3100/otlp # Loki's native OTLP ingestion (adds /v1/logs)
+
+extensions:
+  health_check: { endpoint: 0.0.0.0:13133 }
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_grpc/jaeger]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/drop-credentials, batch]
+      exporters: [otlp_http/loki]
+  telemetry:
+    logs: { level: warn }

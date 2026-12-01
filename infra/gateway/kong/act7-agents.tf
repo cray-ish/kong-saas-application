@@ -144,7 +144,7 @@ resource "konnect_gateway_plugin_ai_mcp_proxy" "tools" {
   lifecycle {
     precondition {
       condition     = contains(keys(local.spec_operations), each.key)
-      error_message = "MCP tool ${each.key} has no matching operationId in infra/kong/specs. Run make specs kong-generate."
+      error_message = "MCP tool ${each.key} has no matching operationId in infra/gateway/kong/specs. Run make specs kong-generate."
     }
   }
 }

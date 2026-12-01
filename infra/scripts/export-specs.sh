@@ -1,6 +1,6 @@
 #!/bin/sh
 # Writes each service's OpenAPI spec to /out/<service>.json. Runs inside python:3.13-slim (see `make specs`):
-#   /src  = apps/backend (read-only)   /out = infra/kong/specs   OWNER = uid:gid to hand the files back to
+#   /src  = apps/backend (read-only)   /out = infra/gateway/kong/specs   OWNER = uid:gid to hand the files back to
 # The apps only need settings to import; nothing connects to a database.
 set -eu
 

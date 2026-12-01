@@ -1,0 +1,55 @@
+# TripNest stack: observability. OTel Collector → Jaeger (traces) + Loki (logs), Prometheus (Kong metrics), Grafana.
+#
+#   make up-observability      start it        make down-observability    stop it
+#
+# Each tool's configuration lives in its own folder next to this file.
+
+name: tripnest-observability
+
+services:
+  # Kong and the services send traces and logs (OTLP) here; it forwards traces to Jaeger and logs to Loki.
+  otel-collector:
+    image: otel/opentelemetry-collector:0.166.0
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yml"]
+    volumes: ["./otel-collector/otel-collector.yml:/etc/otelcol/config.yml:ro"]
+    depends_on: [jaeger, loki]
+
+  jaeger: # traces from Kong and the services (via the collector): UI at http://localhost:16686
+    # 2.20 is the last release with the /api endpoints Grafana's Jaeger data source calls (2.21+ only serve /api/v3).
+    image: jaegertracing/jaeger:2.20.0
+    restart: unless-stopped
+    ports: ["127.0.0.1:16686:16686"]
+
+  loki: # logs from Kong and the services (via the collector), each with its trace ID: query them in Grafana › Explore
+    image: grafana/loki:3.7.11
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/config.yml"]
+    volumes: ["./loki/loki.yml:/etc/loki/config.yml:ro"]
+    ports: ["127.0.0.1:3100:3100"]
+
+  prometheus: # scrapes Kong's /metrics (gateway stack)
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    volumes: ["./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["127.0.0.1:9090:9090"]
+
+  grafana: # the live dashboard on stage: http://localhost:3000 (dashboards are provisioned from files)
+    image: grafana/grafana:13.2.7
+    restart: unless-stopped
+    env_file: [../secrets/demo.env] # GF_SECURITY_ADMIN_PASSWORD
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_DEFAULT_THEME: dark
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/tripnest-kong.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [prometheus, loki, jaeger]
+
+networks:
+  default:
+    name: tripnest
+    external: true

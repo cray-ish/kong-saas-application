@@ -135,11 +135,16 @@ resource "konnect_gateway_plugin_prometheus" "global" {
   tags = local.tags
 }
 
-# Spans for every request. Kong also needs KONG_TRACING_INSTRUMENTATIONS=all and KONG_TRACING_SAMPLING_RATE=1.0.
+# Spans for every request, plus logs: one access-log record per request (route, service, status, latencies) and Kong's
+# own error/warning logs, each with the request's trace ID. All go to the OpenTelemetry Collector → Jaeger and Loki,
+# where they join the services' spans and logs. Kong also needs KONG_TRACING_INSTRUMENTATIONS=all and
+# KONG_TRACING_SAMPLING_RATE=1.0.
 resource "konnect_gateway_plugin_opentelemetry" "global" {
   control_plane_id = local.cp_id
   config = {
-    traces_endpoint = var.otel_traces_endpoint
+    traces_endpoint = "${var.otel_endpoint}/v1/traces"
+    logs_endpoint   = "${var.otel_endpoint}/v1/logs"
+    access_logs     = { endpoint = "${var.otel_endpoint}/v1/logs" }
     sampling_rate   = 1
     resource_attributes = {
       "service.name"           = "kong-gateway"

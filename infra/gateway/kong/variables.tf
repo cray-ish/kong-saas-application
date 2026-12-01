@@ -48,7 +48,7 @@ variable "control_plane_name" {
 variable "data_plane_cert_path" {
   description = "Public certificate of the local data plane (make konnect-cert creates it; the key never leaves the laptop)."
   type        = string
-  default     = "../secrets/konnect-dp.crt"
+  default     = "../../secrets/konnect-dp.crt"
 }
 
 # ---------------------------------------------------------------------------------------
@@ -114,10 +114,10 @@ variable "pii_service" {
   default     = { host = "pii-service", port = 8080 }
 }
 
-variable "otel_traces_endpoint" {
-  description = "OTLP/HTTP traces endpoint (Jaeger)."
+variable "otel_endpoint" {
+  description = "OTLP/HTTP base URL of the OpenTelemetry Collector, which forwards traces to Jaeger and logs to Loki."
   type        = string
-  default     = "http://jaeger:4318/v1/traces"
+  default     = "http://otel-collector:4318"
 }
 
 # ---------------------------------------------------------------------------------------

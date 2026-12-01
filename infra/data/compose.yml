@@ -1,0 +1,37 @@
+# TripNest stack: data. PostgreSQL with one database + user per service (created by postgres/init on first start).
+#
+#   make up-data      start it (and wait until it is healthy)      make down-data    stop it (keeps data)
+#
+# Every stack joins the shared `tripnest` network (created by the Makefile), so services find each other by name
+# across stacks. Values come from infra/.env (passed by the Makefile with --env-file).
+
+name: tripnest-data
+
+services:
+  app-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres-local}
+      FLIGHTS_DB_PASSWORD: ${FLIGHTS_DB_PASSWORD:-flights-local}
+      HOTELS_DB_PASSWORD: ${HOTELS_DB_PASSWORD:-hotels-local}
+      BOOKINGS_DB_PASSWORD: ${BOOKINGS_DB_PASSWORD:-bookings-local}
+    volumes:
+      - app-db-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    ports: ["127.0.0.1:5433:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  app-db-data:
+    name: tripnest_app-db-data # the name from the single-file stack, so existing data carries over
+
+networks:
+  default:
+    name: tripnest
+    external: true

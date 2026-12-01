@@ -3,7 +3,7 @@ terraform {
 
   required_providers {
     # Kong Konnect: the control plane in the cloud. Every gateway entity below is created there, and the local Kong
-    # data plane (infra/docker-compose.yml) pulls its configuration from it.
+    # data plane (infra/gateway/compose.yml) pulls its configuration from it.
     konnect = {
       source  = "Kong/konnect"
       version = "~> 3.28.0"

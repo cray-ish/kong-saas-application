@@ -1,7 +1,7 @@
 # Kong configuration (Terraform)
 
 Kong runs in **hybrid mode with Konnect**: the **control plane** lives in Konnect (region `sg`), and a **data plane**
-(the `kong` container in `infra/docker-compose.yml`) runs on the laptop, next to the services. The data plane pulls its
+(the `kong` container in `infra/gateway/compose.yml`) runs on the laptop, next to the services. The data plane pulls its
 configuration and Enterprise entitlements from Konnect and reports analytics back, so there is no license file and no
 Kong database.
 
@@ -61,7 +61,7 @@ state. `make kong-up` writes the control plane endpoints to `infra/secrets/konne
 
 | Act | File | Kong entities and plugins |
 |---|---|---|
-| 1 Launch day | `openapi.generated.tf`, `act1-launch.tf` | 3 API services + 10 routes generated from the specs, web service + route, Keycloak at `/auth`, vault (env), flights upstream + 2 targets, `prometheus`, `opentelemetry` |
+| 1 Launch day | `openapi.generated.tf`, `act1-launch.tf` | 3 API services + 10 routes generated from the specs, web service + route, Keycloak at `/auth`, vault (env), flights upstream + 2 targets, `prometheus`, `opentelemetry` (traces, access logs, Kong logs) |
 | 2 We went viral | `act2-traffic.tf` | active/passive health checks, `bot-detection`, `rate-limiting-advanced` (per IP, Redis), `proxy-cache-advanced`, `canary` → flights v2 upstream |
 | 3 Identity & partners | `act3-identity.tf` | consumer groups (travelers, partner-free, partner-premium), `request-transformer` (strips forged identity headers), `openid-connect` (bearer on APIs, auth code + session on `/developers`), `acl`, per-plan `rate-limiting-advanced`, `oas-validation`, developer portal routes |
 | 4 We added AI | `act4-ai.tf` | `/ai/chat` route, `ai-proxy` (one provider, switchable), `ai-prompt-decorator` |
@@ -84,7 +84,7 @@ These belong to the compose stack and Keycloak realm, not to Terraform:
   plus `TRIPNEST_DEVELOPERS_CLIENT_SECRET`, `TRIPNEST_SESSION_SECRET` (32+ random chars) and, from act 6,
   `TRIPNEST_KONNECT_METERING_TOKEN` (a Konnect token allowed to ingest usage events).
 - **Redis Stack** (RediSearch) at `redis:6379` for counters and vectors; **Kong AI PII service** at `pii-service:8080`;
-  **Jaeger** at `jaeger:4318`; **flights-svc-v2** for the canary (optional: without it, canary traffic falls back to v1).
+  the **OpenTelemetry Collector** at `otel-collector:4318` (traces → Jaeger, logs → Loki); **flights-svc-v2** for the canary (optional: without it, canary traffic falls back to v1).
 - **Keycloak** served under `/auth` (`KC_HTTP_RELATIVE_PATH=/auth`), `KC_HOSTNAME=<public_url>/auth`, and
   `KC_HOSTNAME_BACKCHANNEL_DYNAMIC=true`, so Kong can discover it internally while tokens carry the public issuer.
   The realm must:
@@ -101,7 +101,7 @@ These belong to the compose stack and Keycloak realm, not to Terraform:
 
 Acts 1–3 have run against the real stack (Konnect `sg`, Kong 3.16.0.3, Keycloak 26.8):
 
-- **Act 1**: generated routes serve the web app and all three APIs; both flights replicas share traffic; traces reach Jaeger.
+- **Act 1**: generated routes serve the web app and all three APIs; both flights replicas share traffic; a booking is one trace in Jaeger from Kong through bookings-svc, flights-svc, hotels-svc and their SQL; Kong's access log reaches Loki with the same trace ID (Authorization is redacted by Kong, cookies are dropped by the collector).
 - **Act 2**: `PriceGrabber` gets 403; the 21st anonymous request in a minute gets 429 (`RateLimit-Remaining`, `Retry-After`);
   a repeated flight search drops from ~290 ms to ~4 ms (`X-Cache-Status: Hit`); about 1 in 10 requests answers
   `X-Service-Version: 2.0.0` (canary).

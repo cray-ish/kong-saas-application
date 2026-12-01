@@ -2,7 +2,7 @@
 """Creates this laptop's demo secrets and renders the Keycloak realm from them (`make secrets`).
 
     infra/secrets/demo.env            generated once: demo passwords + client secrets (git-ignored, never overwritten)
-    infra/secrets/realm-tripnest.json the realm Keycloak imports, rendered from infra/keycloak/*.template.json
+    infra/secrets/realm-tripnest.json the realm Keycloak imports, rendered from infra/identity/keycloak/*.template.json
 
 Nothing secret is committed: the repo only holds the template with ${NAME} placeholders. Standard library only.
 """
@@ -19,7 +19,7 @@ from pathlib import Path
 INFRA = Path(__file__).resolve().parents[1]
 SECRETS = INFRA / "secrets"
 DEMO_ENV = SECRETS / "demo.env"
-TEMPLATE = INFRA / "keycloak" / "realm-tripnest.template.json"
+TEMPLATE = INFRA / "identity" / "keycloak" / "realm-tripnest.template.json"
 REALM = SECRETS / "realm-tripnest.json"
 
 GENERATED = {

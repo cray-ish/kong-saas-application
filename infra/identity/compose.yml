@@ -1,0 +1,43 @@
+# TripNest stack: identity. Keycloak, serving the tripnest realm.
+#
+#   make up-identity      start it (runs `make secrets` first: the realm is rendered from keycloak/ into ../secrets)
+#   make down-identity    stop it (keeps data)
+#
+# Served under /auth, through Kong from act 3 (http://localhost:8000/auth). Tokens carry that public issuer, while
+# Kong talks to it internally (backchannel).
+
+name: tripnest-identity
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.1
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    env_file: [../secrets/demo.env] # KC_BOOTSTRAP_ADMIN_PASSWORD
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HOSTNAME: ${PUBLIC_URL:-http://localhost:8000}/auth
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+      - ../secrets/realm-tripnest.json:/opt/keycloak/data/import/realm-tripnest.json:ro
+    ports: ["127.0.0.1:8180:8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /auth/health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+
+volumes:
+  keycloak-data:
+    name: tripnest_keycloak-data # the name from the single-file stack, so existing data carries over
+
+networks:
+  default:
+    name: tripnest
+    external: true
