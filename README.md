@@ -25,6 +25,11 @@ make reset           # wipe bookings, re-seed flights & hotels (before each rehe
 make down            # stop every stack (make clean also deletes data)
 ```
 
+**Demo traffic** ([demo/README.md](demo/README.md)): `make load` opens Locust (http://localhost:8089) with a persona
+for each actor, from travelers to a price-scraping bot, Mallory, prompt attackers and agents. `make attack
+SCENARIO=act2` runs one act's cast without the UI, and `make redteam` sends an AI attack suite (promptfoo) to Nest.
+Run them before and after `make act N=…` to show each act's problem and its fix.
+
 **What the gateways do** is one file, [`infra/tripnest.yaml`](infra/tripnest.yaml): Nest's models and their prices,
 each plan's API and AI limits, who may call what, the AI guardrails, failover, the agents and billing. Edit it and run
 `make act N=…` (`make kong-validate` checks it first). Secrets stay in `infra/.env`. Its `billing` section is the

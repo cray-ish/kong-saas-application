@@ -39,6 +39,11 @@ services:
       KONG_RESOLVER_STALE_TTL: "5"
       KONG_PROXY_LISTEN: 0.0.0.0:8000
       KONG_STATUS_LISTEN: 0.0.0.0:8100 # /metrics for Prometheus, /status for health
+      # The client's real IP, for per-IP limits and logs: take X-Forwarded-For, but only from private-network hops
+      # (Docker, the tunnel container, the demo's load generator). A request straight from the internet can't set it.
+      KONG_TRUSTED_IPS: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1
+      KONG_REAL_IP_HEADER: X-Forwarded-For
+      KONG_REAL_IP_RECURSIVE: "on"
       KONG_TRACING_INSTRUMENTATIONS: all
       KONG_TRACING_SAMPLING_RATE: "1.0"
       # Secret for the env vault ({vault://tripnest/...}), from infra/.env: usage events for Metering & Billing (act 6).

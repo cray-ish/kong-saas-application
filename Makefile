@@ -208,6 +208,31 @@ billing-archive: ## Stop selling the plans (no new subscriptions); current custo
 billing-destroy: ## Cancel subscriptions, delete customers, archive + delete plans, delete features and meters (asks first)
 	@infra/billing/billing.sh destroy
 
+# --- Demo traffic: personas (Locust) and AI attacks (promptfoo), see demo/README.md -------------------------------
+
+SCENARIO ?= baseline
+DURATION ?= 60s
+USERS    ?= 30
+LABEL    ?= $(shell date +%H:%M)
+DEMO      = docker compose -f demo/compose.yml
+
+load: network ## Locust web UI → http://localhost:8089: pick the personas for the act you're showing
+	$(DEMO) up -d locust
+	@echo "Locust → http://localhost:8089   (personas: demo/load/locustfile.py; make load-stop when done)"
+
+load-stop: ## Stop the Locust web UI
+	$(DEMO) stop locust
+
+attack: network ## One act's personas without the UI, then a summary: make attack SCENARIO=act2 [DURATION=60s USERS=30]
+	@demo/attack.sh $(SCENARIO) $(DURATION) $(USERS)
+
+redteam: network ## Send the AI attack suite to Nest through the AI Gateway: make redteam [LABEL="act 5"]
+	@demo/redteam.sh "$(LABEL)"
+
+redteam-view: network ## promptfoo's results viewer → http://localhost:15500 (every make redteam run, side by side)
+	$(DEMO) --profile redteam up -d promptfoo
+	@echo "promptfoo → http://localhost:15500"
+
 # --- Slides ------------------------------------------------------------------------------
 
 slides: ## Present the deck offline → http://127.0.0.1:8765/presenter.html (S = notes, F = fullscreen)
@@ -219,4 +244,4 @@ slides-build: ## Regenerate slides/slides.excalidraw from slides/build.py
 
 .PHONY: help secrets passwords network up up-data up-apps up-identity up-observability up-api-gateway up-ai-gateway down clean ps logs reset test web-test smoke web-dev slides slides-build kong-generate kong-init \
 	konnect-cert kong-validate act kong-plan kong-up kong-down ai-up ai-down kong-destroy specs \
-	billing billing-status billing-archive billing-destroy
+	billing billing-status billing-archive billing-destroy load load-stop attack redteam redteam-view

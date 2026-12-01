@@ -233,8 +233,9 @@ kong-saas-application/
 │   │       └── konnect.tf, act4-nest.tf … act7-agents.tf
 │   ├── tunnel/                      # tunnel start script
 │   └── scripts/                     # smoke.sh and other stack checks
-├── demo/
-│   ├── scripts/                     # act2-attack.sh, act2-fix.sh, …
+├── demo/                            # make load / attack / redteam (demo/README.md: the cast and the run sheet)
+│   ├── load/                        # Locust personas: travelers, partners, bot, Mallory, prompt attackers, agents
+│   ├── redteam/                     # promptfoo: the AI attack suite against Nest
 │   └── triggers/                    # stakeholder message cards
 ├── slides/
 │   ├── slides.excalidraw            # the deck (one frame per slide)

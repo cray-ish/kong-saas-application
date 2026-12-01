@@ -1,0 +1,45 @@
+# TripNest demo tools: simulated traffic (Locust) and AI attacks (promptfoo). Not part of `make up`.
+#
+#   make load                    Locust web UI → http://localhost:8089 (pick the personas for the act you're showing)
+#   make attack SCENARIO=act2    the same personas without the UI, for a fixed time (demo/attack.sh)
+#   make redteam                 promptfoo: the AI attack suite against Nest → results table (make redteam-view)
+#
+# Both talk to the gateways over the shared `tripnest` network, and read the demo identities' secrets from
+# infra/secrets/demo.env.
+
+name: tripnest-demo
+
+services:
+  locust:
+    image: locustio/locust:2.43.1
+    working_dir: /mnt/locust
+    command: ["-f", "locustfile.py", "--class-picker", "--web-host", "0.0.0.0", "--users", "20", "--spawn-rate", "5"]
+    volumes: ["./load:/mnt/locust:ro"]
+    env_file: [../infra/secrets/demo.env]
+    environment:
+      API_GATEWAY: http://kong:8000
+      AI_GATEWAY: http://ai-gateway:8000
+      KEYCLOAK: http://keycloak:8080/auth
+    ports: ["127.0.0.1:8089:8089"]
+
+  # The service runs promptfoo's results viewer (make redteam-view); evals are one-off runs of the same image with the
+  # promptfoo CLI (make redteam), and share the results through the volume.
+  promptfoo:
+    image: ghcr.io/promptfoo/promptfoo:0.126.0
+    profiles: ["redteam"]
+    volumes:
+      - ./redteam:/suite:ro
+      - promptfoo-data:/home/promptfoo/.promptfoo # results history, for the viewer
+    environment:
+      AI_GATEWAY: http://ai-gateway:8000
+      PROMPTFOO_DISABLE_TELEMETRY: "1"
+      PROMPTFOO_DISABLE_UPDATE: "1"
+    ports: ["127.0.0.1:15500:3000"]
+
+volumes:
+  promptfoo-data:
+
+networks:
+  default:
+    name: tripnest
+    external: true
