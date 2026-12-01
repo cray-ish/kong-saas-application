@@ -192,6 +192,22 @@ specs: ## Re-export the services' OpenAPI specs into infra/api-gateway/kong/spec
 		-v "$(CURDIR)/infra/scripts/export-specs.sh:/export-specs.sh:ro" \
 		python:3.13-slim sh /export-specs.sh
 
+# --- Konnect Metering & Billing (infra/billing, from the billing section of infra/tripnest.yaml) --------------------
+# Not part of the acts: the catalog (meters, features, plans, customers, subscriptions) is created once and carries
+# the usage history and invoices. Terraform and kongctl can't manage it, so these scripts call Konnect's API.
+
+billing: ## Create or update the billing catalog in Konnect: meters, features, plans, customers, subscriptions
+	@infra/billing/billing.sh apply
+
+billing-status: ## Show the billing catalog in Konnect and anything missing or out of date
+	@infra/billing/billing.sh status
+
+billing-archive: ## Stop selling the plans (no new subscriptions); current customers keep running
+	@infra/billing/billing.sh archive
+
+billing-destroy: ## Cancel subscriptions, delete customers, archive + delete plans, delete features and meters (asks first)
+	@infra/billing/billing.sh destroy
+
 # --- Slides ------------------------------------------------------------------------------
 
 slides: ## Present the deck offline → http://127.0.0.1:8765/presenter.html (S = notes, F = fullscreen)
@@ -202,4 +218,5 @@ slides-build: ## Regenerate slides/slides.excalidraw from slides/build.py
 	python3 slides/build.py
 
 .PHONY: help secrets passwords network up up-data up-apps up-identity up-observability up-api-gateway up-ai-gateway down clean ps logs reset test web-test smoke web-dev slides slides-build kong-generate kong-init \
-	konnect-cert kong-validate act kong-plan kong-up kong-down ai-up ai-down kong-destroy specs
+	konnect-cert kong-validate act kong-plan kong-up kong-down ai-up ai-down kong-destroy specs \
+	billing billing-status billing-archive billing-destroy

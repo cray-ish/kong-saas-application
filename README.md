@@ -25,6 +25,12 @@ make reset           # wipe bookings, re-seed flights & hotels (before each rehe
 make down            # stop every stack (make clean also deletes data)
 ```
 
+**What the gateways do** is one file, [`infra/tripnest.yaml`](infra/tripnest.yaml): Nest's models and their prices,
+each plan's API and AI limits, who may call what, the AI guardrails, failover, the agents and billing. Edit it and run
+`make act N=…` (`make kong-validate` checks it first). Secrets stay in `infra/.env`. Its `billing` section is the
+Konnect Metering & Billing catalog (meters, features, plans with prices, customers): `make billing` creates it,
+`make billing-status` shows it with the invoices, `make billing-destroy` tears it down ([infra/billing](infra/billing/README.md)).
+
 The runtime is split into **stacks**, one compose project each, all on the shared `tripnest` Docker network so they
 reach each other by service name. Start, stop and watch them one at a time:
 
@@ -94,6 +100,8 @@ So the app works unchanged in every act, and no service code changes when Kong t
 ```
 apps/backend/    FastAPI services: common (shared package), flights, hotels, bookings
 apps/frontend/   web (TripNest UI)
+infra/tripnest.yaml   the platform settings: models, plans and limits, access, guardrails, agents, billing
+infra/billing/        Konnect Metering & Billing catalog, one curl script per object type (meters … subscriptions)
 infra/                .env.example (copy to infra/.env), secrets/ (generated), scripts/ (smoke test, helpers)
 infra/data/           stack: Postgres (postgres/init creates the service databases)
 infra/apps/           stack: the services and the web front end

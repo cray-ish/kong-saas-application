@@ -18,7 +18,9 @@ Analytics) on stage.
 Terraform ──Konnect API──► control plane "tripnest" (Konnect, sg) ◄──mTLS── kong data plane (laptop :8000) ──► services
 ```
 
-The story is one variable, `act` (1–7). Acts are cumulative: `make act N=4` gives you everything from acts 1–4.
+**What** it enforces (plans and their limits, anonymous limit, cache TTL, canary share, blocked bots, who may call
+what, billing) is set in [`infra/tripnest.yaml`](../../tripnest.yaml); `config.tf` reads and checks it. The story is
+one variable, `act` (1–7). Acts are cumulative: `make act N=4` gives you everything from acts 1–4.
 
 ## The APIs are generated from their OpenAPI specs
 
@@ -125,18 +127,11 @@ Acts 1–3 have run against the real stack (Konnect `sg`, Kong 3.16.0.3, Keycloa
 ## Konnect Metering & Billing (act 6)
 
 Kong only **meters**: the API gateway sends `kong.api_request` events and the AI Gateway `kong.llm_request` events
-(CloudEvents) to Konnect, with the caller's Keycloak client ID as the subject. Pricing and invoicing are configured once in Konnect (no Terraform resources
-exist for this side yet):
+(CloudEvents) to Konnect, with the caller's Keycloak client ID as the subject. Pricing and invoicing (meters,
+features, plans, customers, subscriptions) live in Konnect Metering & Billing, which neither Terraform nor kongctl
+can manage. [`infra/billing`](../../billing/README.md) creates them over Konnect's API from the `billing` section of
+`infra/tripnest.yaml` (`make billing`), and tears them down with archive and cancel in mind (`make billing-destroy`).
 
-1. **Meters**: API requests (count of `kong.api_request`) and AI tokens (sum of `tokens` on `kong.llm_request`).
-2. **Features** on those meters, e.g. `partner-api` and `ai-tokens`.
-3. **Plans** matching the Keycloak tiers: *Free* (included searches, no AI tokens) and *Premium* (monthly fee plus
-   per-search and per-1M-token prices). The slide's invoice uses $49/month, $0.002 per search and $4 per 1M tokens.
-4. **Customers** `globetrotter-agency` (Free), `skyhigh-travel` (Premium) and `tripnest-agent` (Premium), each with
-   its **subject key equal to the client ID**, and a subscription to its plan.
-5. A **token** that may ingest events, exported to Kong as `TRIPNEST_KONNECT_METERING_TOKEN`, and the ingest URL of
-   your region in `var.metering.ingest_endpoint` (default: US).
-
-On stage: run the partner loop and a few AI questions after `make act N=6`, then open the customer in Konnect to show
-the meter and the draft invoice moving. Both gateways send to the same ingest URL; the AI Gateway needs the same token
-(`TRIPNEST_KONNECT_METERING_TOKEN`).
+On stage: `make billing` once, then run the partner loop and a few AI questions after `make act N=6`, and open the
+customer in Konnect to show the meter and the draft invoice moving. Both gateways need
+`TRIPNEST_KONNECT_METERING_TOKEN` (a Konnect token allowed to ingest usage events).
