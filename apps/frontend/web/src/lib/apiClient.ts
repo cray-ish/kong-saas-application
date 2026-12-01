@@ -36,13 +36,34 @@ function withQuery(path: string, query?: Query): string {
   return qs ? `${path}?${qs}` : path;
 }
 
+/** A response body together with its headers, for callers that read what the gateway says about a response. */
+export interface WithHeaders<T> {
+  data: T;
+  headers: Headers;
+}
+
 async function request<T>(method: string, path: string, options: { query?: Query; body?: unknown } = {}): Promise<T> {
-  const response = await fetch(withQuery(path, options.query), {
+  return (await send<T>(method, path, options)).data;
+}
+
+/**
+ * Another origin (the AI Gateway) only gets the access token: it validates that itself, and the identity headers
+ * (X-User-Id, X-Groups, ...) are for the API gateway's services. Sending them would also fail the CORS preflight.
+ */
+function headersFor(url: string, auth: Record<string, string>): Record<string, string> {
+  const sameOrigin = new URL(url, window.location.href).origin === window.location.origin;
+  if (sameOrigin) return auth;
+  return auth.Authorization ? { Authorization: auth.Authorization } : {};
+}
+
+async function send<T>(method: string, path: string, options: { query?: Query; body?: unknown } = {}): Promise<WithHeaders<T>> {
+  const url = withQuery(path, options.query);
+  const response = await fetch(url, {
     method,
     headers: {
       Accept: "application/json",
       ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
-      ...(await authHeaders()),
+      ...headersFor(url, await authHeaders()),
     },
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
@@ -59,7 +80,7 @@ async function request<T>(method: string, path: string, options: { query?: Query
       error?.details,
     );
   }
-  return data as T;
+  return { data: data as T, headers: response.headers };
 }
 
 function safeJson(text: string): unknown {
@@ -73,4 +94,5 @@ function safeJson(text: string): unknown {
 export const api = {
   get: <T>(path: string, query?: Query) => request<T>("GET", path, { query }),
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, { body }),
+  postWithHeaders: <T>(path: string, body?: unknown) => send<T>("POST", path, { body }),
 };

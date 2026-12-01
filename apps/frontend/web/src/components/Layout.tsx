@@ -25,6 +25,9 @@ export function Layout() {
             </NavLink>
             <NavLink to="/hotels">Hotels</NavLink>
             <NavLink to="/trips">My trips</NavLink>
+            <NavLink to="/assistant">
+              Ask Nest <span className="nav__tag">AI</span>
+            </NavLink>
           </nav>
           <div className="topbar__right">
             {items > 0 && (

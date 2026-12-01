@@ -2,6 +2,7 @@ import { Route, Routes } from "react-router";
 
 import { Layout } from "./components/Layout";
 import { NotFound } from "./components/NotFound";
+import { AssistantPage } from "./features/assistant/AssistantPage";
 import { TripDetailPage } from "./features/bookings/TripDetailPage";
 import { TripsPage } from "./features/bookings/TripsPage";
 import { CheckoutPage } from "./features/checkout/CheckoutPage";
@@ -17,6 +18,7 @@ export default function App() {
         <Route path="checkout" element={<CheckoutPage />} />
         <Route path="trips" element={<TripsPage />} />
         <Route path="trips/:reference" element={<TripDetailPage />} />
+        <Route path="assistant" element={<AssistantPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
