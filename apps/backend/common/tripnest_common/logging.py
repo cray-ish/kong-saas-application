@@ -1,10 +1,12 @@
-"""Structured JSON logging with the current request ID attached to every line."""
+"""Structured JSON logging with the current request ID (and trace ID, when tracing is on) attached to every line."""
 
 import json
 import logging
 import sys
 from contextvars import ContextVar
 from datetime import UTC, datetime
+
+from opentelemetry import trace
 
 request_id_ctx: ContextVar[str | None] = ContextVar("request_id", default=None)
 
@@ -25,6 +27,10 @@ class JsonFormatter(logging.Formatter):
         request_id = request_id_ctx.get()
         if request_id:
             payload["request_id"] = request_id
+        span = trace.get_current_span().get_span_context()
+        if span.is_valid:
+            payload["trace_id"] = trace.format_trace_id(span.trace_id)
+            payload["span_id"] = trace.format_span_id(span.span_id)
         extra = getattr(record, "fields", None)
         if isinstance(extra, dict):
             payload.update(extra)

@@ -4,6 +4,7 @@ import logging
 import time
 import uuid
 
+from opentelemetry import trace
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from tripnest_common.logging import request_id_ctx
@@ -16,7 +17,10 @@ logger = logging.getLogger("tripnest.access")
 
 
 class RequestContextMiddleware:
-    """Reuses the caller's X-Request-ID (e.g. set by the gateway) or creates one.
+    """Reuses the caller's X-Request-ID (bookings-svc forwards its own), else the trace ID, else a new one.
+
+    With tracing on, a request that came through Kong gets Kong's trace ID, so X-Request-ID on the response matches
+    Kong's X-Trace-Id and the trace in Jaeger.
 
     The ID is stored in a context variable so logs and outgoing service-to-service
     calls carry it, and it is echoed back on the response. Every response also says
@@ -34,7 +38,7 @@ class RequestContextMiddleware:
             return
 
         headers = dict(scope.get("headers", []))
-        request_id = headers.get(REQUEST_ID_HEADER.encode(), b"").decode() or uuid.uuid4().hex
+        request_id = headers.get(REQUEST_ID_HEADER.encode(), b"").decode() or _trace_id() or uuid.uuid4().hex
         token = request_id_ctx.set(request_id)
         started = time.perf_counter()
         status_code = 500
@@ -66,3 +70,8 @@ class RequestContextMiddleware:
                     },
                 )
             request_id_ctx.reset(token)
+
+
+def _trace_id() -> str | None:
+    span = trace.get_current_span().get_span_context()
+    return trace.format_trace_id(span.trace_id) if span.is_valid else None

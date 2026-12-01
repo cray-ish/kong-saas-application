@@ -34,6 +34,7 @@ app = create_service_app(
     ),
     routers=[bookings.router],
     health_checks={"database": database.ping},
+    database=database,
     openapi_tags=[{"name": "bookings", "description": "Create, view and cancel bookings"}],
     lifespan=lifespan,
 )

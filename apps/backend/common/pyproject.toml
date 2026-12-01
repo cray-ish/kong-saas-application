@@ -5,12 +5,19 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tripnest-common"
 version = "1.0.0"
-description = "Shared building blocks for TripNest FastAPI services (logging, errors, identity, health, DB)."
+description = "Shared building blocks for TripNest FastAPI services (logging, telemetry, errors, identity, health, DB)."
 requires-python = ">=3.12"
 dependencies = [
     "fastapi",
     "pydantic-settings",
     "sqlalchemy",
+    # Traces and logs over OTLP (telemetry.py). Pinned together: the instrumentation releases (0.x) are built for
+    # one SDK release, and telemetry.py overrides a hook of the logging handler.
+    "opentelemetry-sdk==1.45.2",
+    "opentelemetry-exporter-otlp-proto-http==1.45.2",
+    "opentelemetry-instrumentation-fastapi==0.66b2",
+    "opentelemetry-instrumentation-httpx==0.66b2",
+    "opentelemetry-instrumentation-logging==0.66b2",
 ]
 
 [tool.setuptools.packages.find]

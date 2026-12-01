@@ -10,5 +10,6 @@ app = create_service_app(
     description="Search hotels by city and stay dates, with live room availability. Prices are in USD.",
     routers=[public.router, internal.router],
     health_checks={"database": database.ping},
+    database=database,
     openapi_tags=[{"name": "hotels", "description": "Hotel search, details and availability"}],
 )
