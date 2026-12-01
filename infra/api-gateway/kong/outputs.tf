@@ -17,11 +17,6 @@ output "endpoints" {
       login      = "${local.issuer_public}/account"
       developers = "${var.public_url}/developers"
     } : {},
-    local.on.ai ? { ai_chat = "${var.public_url}/ai/chat" } : {},
-    local.on.agents ? {
-      mcp         = "${var.public_url}/mcp"
-      openai_base = "${var.public_url}/ai/v1"
-    } : {},
   )
 }
 
@@ -31,12 +26,8 @@ output "plugins_enabled" {
     ["prometheus", "opentelemetry"],
     local.on.traffic ? ["bot-detection", "rate-limiting-advanced", "proxy-cache-advanced", "canary"] : [],
     local.on.identity ? ["request-transformer", "openid-connect", "acl", "oas-validation"] : [],
-    local.on.ai_single ? ["ai-proxy"] : [],
-    local.on.ai ? ["ai-prompt-decorator"] : [],
-    local.on.ai_governance ? ["ai-proxy-advanced", "ai-prompt-guard", "ai-semantic-prompt-guard", "ai-sanitizer", "ai-rate-limiting-advanced", "ai-semantic-cache"] : [],
     local.on.billing ? ["metering-and-billing"] : [],
     local.on.billing && var.entitlements.enabled ? ["entitlement-enforcement"] : [],
-    local.on.agents ? ["ai-mcp-proxy", "ai-mcp-oauth2", "key-auth", "request-termination"] : [],
   ))))
 }
 

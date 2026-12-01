@@ -12,8 +12,9 @@ apps/frontend/web/dist/
 infra/secrets/
 
 # Terraform (the provider lock file is committed)
-infra/gateway/kong/.terraform/
-infra/gateway/kong/.apiops/
+infra/api-gateway/kong/.terraform/
+infra/api-gateway/kong/.apiops/
+infra/ai-gateway/kong/.terraform/
 *.tfstate
 *.tfstate.*
 terraform.tfvars

@@ -1,8 +1,14 @@
 # TripNest
 
 A small but real travel-booking SaaS, built as the backdrop for a Kong API Gateway + AI Gateway demo.
-See [PLAN.md](PLAN.md) for the demo storyline. The services, web app and runtime stack run on the laptop; Kong runs as a
-data plane on the laptop, managed from **Konnect** (control plane, region `sg`) with Terraform ([infra/gateway/kong](infra/gateway/kong/README.md)).
+See [PLAN.md](PLAN.md) for the demo storyline. The services, web app and runtime stack run on the laptop, and so do two
+Kong data planes, each managed from its own control plane in **Konnect** (region `sg`) with Terraform:
+
+- **API gateway** (Kong Gateway, `:8000`): the web app, the REST APIs and Keycloak's pages
+  ([infra/api-gateway/kong](infra/api-gateway/kong/README.md)).
+- **AI Gateway** (Kong AI Gateway, `:8010`): everything AI. Nest's models, guardrails and token budgets, the agent's LLM
+  endpoint and the MCP server ([infra/ai-gateway/kong](infra/ai-gateway/kong/README.md)). No LLM or MCP traffic goes
+  through the API gateway; MCP tools call the REST APIs *through* it, so the API rules still apply.
 
 ## Run it
 
@@ -10,10 +16,11 @@ Requires Docker with Compose v2, and `infra/.env` with your `KONNECT_TOKEN` (see
 
 ```bash
 make up              # data, apps, identity and observability stacks (or one at a time, below)
-make act N=1         # configure Kong in Konnect for act 1 (first run also creates the control plane)
-make kong-up         # start the local Kong data plane → http://localhost:8000
+make act N=1         # configure both gateways in Konnect for act 1 (first run also creates the control planes)
+make kong-up         # start the API gateway's data plane → http://localhost:8000
+make ai-up           # start the AI Gateway's data plane → http://localhost:8010
 make passwords       # demo logins (alice, mallory, partner developers, Keycloak + Grafana admin)
-make act N=2         # move the story on; each act waits until Kong has the new configuration
+make act N=2         # move the story on; each act waits until the gateways have the new configuration
 make reset           # wipe bookings, re-seed flights & hotels (before each rehearsal)
 make down            # stop every stack (make clean also deletes data)
 ```
@@ -23,11 +30,12 @@ reach each other by service name. Start, stop and watch them one at a time:
 
 | Stack | Compose file | Containers | Commands |
 |---|---|---|---|
-| data | `infra/data/compose.yml` | Postgres (`app-db`) | `make up-data` · `make down-data` |
+| data | `infra/data/compose.yml` | Postgres (`app-db`), Redis Stack (both gateways) | `make up-data` · `make down-data` |
 | apps | `infra/apps/compose.yml` | flights ×2 (+ v2), hotels, bookings, their init jobs, web | `make up-apps` (starts data first) · `make down-apps` |
 | identity | `infra/identity/compose.yml` | Keycloak | `make up-identity` · `make down-identity` |
 | observability | `infra/observability/compose.yml` | OTel Collector, Jaeger, Loki, Prometheus, Grafana | `make up-observability` · `make down-observability` |
-| gateway | `infra/gateway/compose.yml` | Kong data plane, Redis Stack, PII service | `make kong-up` · `make kong-down` |
+| api-gateway | `infra/api-gateway/compose.yml` | Kong Gateway data plane (`kong`) | `make kong-up` · `make kong-down` |
+| ai-gateway | `infra/ai-gateway/compose.yml` | Kong AI Gateway data plane (`ai-gateway`), PII service | `make ai-up` · `make ai-down` |
 
 `make ps` shows every stack; `make logs-<stack>` follows one (`make logs` follows all).
 
@@ -36,8 +44,11 @@ First start takes a few minutes: images download and the flights database is see
 | What | URL (localhost only) |
 |---|---|
 | **TripNest through Kong** (the demo entrance) | http://localhost:8000 |
+| Nest, the AI assistant (act 4+, sign in first; it calls the AI Gateway) | http://localhost:8000/assistant |
+| AI Gateway: Nest's models, the agent's LLM endpoint, MCP | http://localhost:8010 (`/ai/models`, `/ai/chat/completions`, `/ai/v1`, `/mcp`) |
 | TripNest web app directly (no gateway) | http://localhost:8080 |
-| Konnect: configuration, data plane, analytics | cloud.konghq.com › Gateway Manager › `tripnest` |
+| Konnect: API gateway configuration, data plane, analytics | cloud.konghq.com › Gateway Manager › `tripnest` |
+| Konnect: AI Gateway models, policies, MCP server | cloud.konghq.com › AI Gateway › `tripnest-ai` |
 | Grafana dashboard "TripNest × Kong" | http://localhost:3000 |
 | Jaeger traces | http://localhost:16686 |
 | Logs (Loki) | Grafana › Explore › Loki, e.g. `{service_name="bookings-svc"}` |
@@ -88,8 +99,10 @@ infra/data/           stack: Postgres (postgres/init creates the service databas
 infra/apps/           stack: the services and the web front end
 infra/identity/       stack: Keycloak (keycloak/ holds the realm template)
 infra/observability/  stack: otel-collector/, jaeger, loki/, prometheus/, grafana/ (one folder per tool's config)
-infra/gateway/        stack: Kong data plane, Redis, PII service
-infra/gateway/kong/   Kong gateway config as Terraform: routes generated from the OpenAPI specs, one file per demo act
+infra/api-gateway/        stack: Kong Gateway data plane (web app, REST APIs)
+infra/api-gateway/kong/   its config as Terraform: routes generated from the OpenAPI specs, one file per demo act
+infra/ai-gateway/         stack: Kong AI Gateway data plane, PII service
+infra/ai-gateway/kong/    its config as Terraform: models, providers, policies, consumers, MCP server, per act
 Makefile         run everything from the repo root
 ```
 
@@ -126,9 +139,13 @@ which forwards traces to **Jaeger** and logs to **Loki**:
 
 Telemetry is on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (compose sets it), so tests and the CLI run without it.
 
-**Smart search** (flights page): travelers describe a trip in plain English; the app sends it to Kong's AI Gateway
-(`/ai/chat`, act 4 onward), checks the answer (`features/smartsearch/intent.ts`, tested with `make web-test`) and
-fills in the search. Without Kong it says the AI Gateway isn't on yet.
+**Nest** (`/assistant`, "Ask Nest" in the menu): the travel assistant, a chat with a model menu like ChatGPT's. The
+page sends the conversation and a model name to Kong's AI Gateway (`:8010/ai/chat/completions`, act 4 onward; its own
+origin, allowed by CORS) and lists the models the AI Gateway serves (`/ai/models`). **Auto** lets Kong pick the cheapest model; any other choice goes to exactly that model. Under
+each reply, the page shows which model answered (Kong's `X-Kong-LLM-Model` header), the tokens used and, from act 5,
+cache hits and the traveler's remaining AI budget. The app holds no provider key or SDK. The chat logic is in
+`features/assistant/conversation.ts` (tested with `make web-test`). Without the AI Gateway the page says it isn't
+on yet.
 
 The web app (`apps/frontend/web/`, React + TypeScript + Vite + TanStack Query) is organised by feature (`features/flights`, `hotels`,
 `checkout`, `bookings`); all HTTP goes through `lib/apiClient.ts` and all auth through `auth/AuthContext.tsx`.

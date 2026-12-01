@@ -1,0 +1,16 @@
+# Copy to terraform.tfvars (git-ignored) to override defaults. Secrets (LLM keys, the metering token) belong in the AI
+# Gateway's environment (TRIPNEST_* variables in infra/.env, read through the vault), not here.
+
+# The tunnel URLs on stage (no trailing slash): the API gateway (token issuer) and the AI Gateway.
+# public_url    = "https://tripnest.example.ngrok.app"
+# public_ai_url = "https://tripnest-ai.example.ngrok.app"
+# web_origins   = ["https://tripnest.example.ngrok.app"]
+
+# Act 7: API key the MCP client app sends for its LLM calls on /ai/v1 (or export TF_VAR_mcp_client_api_key).
+# mcp_client_api_key = "change-me"
+
+# Act 5 without an OpenAI key: leave out the semantic prompt guard and cache (they need OpenAI embeddings).
+# semantic = false
+
+# Tune budgets for rehearsals.
+# fallback_tokens_per_minute = 500

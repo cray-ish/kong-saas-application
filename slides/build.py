@@ -286,7 +286,7 @@ def s_meet(s: Slide):
         ("Flights", "190k flights · real airports", SKY),
         ("Hotels", "306 hotels · 51 cities", LIME),
         ("Bookings", "flight + hotel, one payment", VIOLET),
-        ("Nest", "chat · smart search · copilot", AMBER),
+        ("Nest", "AI travel assistant", AMBER),
     ]
     for i, (name, detail, c) in enumerate(cards):
         x = 120 + i * 430
@@ -638,74 +638,80 @@ def s_act3_motion(s: Slide):
 
 
 @slide("Act 4 · We added AI", """
-Act 4. TripNest now uses an LLM in three places, built by three teams: Nest, the chat assistant for travelers;
-smart search, the "describe your trip" box that turns plain English into flight filters; and the support copilot
-that drafts replies to refund tickets. Each team picked its own provider and put its own key in its own repo.
-(click) Now all three call one endpoint, /ai/chat. Kong holds the keys in a vault, adds the house instructions and
-picks the provider. Demo: make act N=4, type "somewhere warm in December, under $800" into smart search, then
-switch provider with one Terraform variable.
+Act 4. Travelers want help planning trips, and they want to choose the AI model, like in ChatGPT or Claude. The obvious
+build: three provider SDKs in the app and three API keys in its config.
+(click) Instead, Nest, our new assistant page, calls Kong's AI Gateway, a separate gateway just for AI, and only names
+a model: "auto", or one the traveler picked. The AI Gateway holds the keys in a vault, maps the name to a model entity
+and adds the house instructions. The API gateway never sees an LLM call.
+Auto sends every message to the cheapest model; travelers can pick any other. Even the model menu comes from Kong.
+Demo: make act N=4, open Ask Nest, chat on Auto, then pick Qwen Plus or GPT-4.1 mini. The label under each reply
+shows which model answered.
 """)
 def s_act4(s: Slide):
     act_card(s, 4, "We added AI")
-    s.slack(120, 420, 780, name="Priya", role="Dev lead", initials="P", color=AMBER,
-            message="Nest, smart search and the support\ncopilot each call their own LLM,\nwith keys in three repos.\nWho is paying for what?")
-    features = [("Nest chat", 300), ("smart search", 400), ("support copilot", 500)]
-    for name, y in features:
-        s.box(1000, y, 270, 76, stroke=INK, bg=CARD, rounded=18, step=1)
-        s.text(1135, y + 22, name, size=26, font=NUNITO, align="center", step=1)
-        s.arrow((1280, y + 38), (1372, 435), color=AMBER, sw=2, step=1)
-    s.box(1380, 340, 300, 190, stroke=AMBER, bg=CARD, rounded=26, sw=3, step=1)
-    s.text(1530, 368, "Kong", size=44, font=EXCALIFONT, color=AMBER, align="center", step=1)
-    s.text(1530, 432, "/ai/chat", size=28, font=CASCADIA, align="center", step=1)
-    s.text(1530, 476, "keys in vault", size=22, font=CASCADIA, color=MUTED, align="center", step=1)
-    for i, (prov, active) in enumerate([("OpenAI", True), ("DeepSeek", False), ("Qwen", False)]):
-        x = 1040 + i * 280
-        s.arrow((1530, 540), (x + 120, 650), color=AMBER if active else FAINT, sw=3 if active else 2,
-                style="solid" if active else "dashed", step=1)
-        s.box(x, 660, 240, 96, stroke=AMBER if active else FAINT, bg=CARD, rounded=20, step=1,
-              style="solid" if active else "dashed")
-        s.text(x + 120, 690, prov, size=30, font=NUNITO, color=INK if active else MUTED, align="center", step=1)
-    s.text(1380, 800, "Switch provider: one variable, no deploy.", size=34, font=EXCALIFONT, align="center",
-           step=1)
-    s.chips(120, 880, ["ai-proxy", "ai-prompt-decorator", "vault"], AMBER, step=2, max_x=900)
+    s.slack(120, 420, 780, name="Priya", role="Product lead", initials="P", color=AMBER,
+            message="Travelers want an AI assistant,\nand they want to pick the model,\nlike in ChatGPT. Without three\nSDKs and keys in our app.")
+    # the chat, with its model menu
+    s.box(1000, 300, 300, 230, stroke=INK, bg=CARD, rounded=22, step=1)
+    s.text(1150, 322, "Nest", size=36, font=EXCALIFONT, align="center", step=1)
+    s.box(1030, 380, 240, 54, stroke=AMBER, bg=CARD_2, rounded=27, step=1)
+    s.text(1150, 392, "Model: Auto ▾", size=24, font=CASCADIA, color=AMBER, align="center", step=1)
+    s.text(1150, 460, "no keys · no SDKs", size=22, font=NUNITO, color=MUTED, align="center", step=1)
+    s.arrow((1310, 415), (1372, 435), color=AMBER, sw=2, step=1)
+    s.box(1380, 320, 320, 230, stroke=AMBER, bg=CARD, rounded=26, sw=3, step=1)
+    s.text(1540, 342, "AI Gateway", size=44, font=EXCALIFONT, color=AMBER, align="center", step=1)
+    s.text(1540, 404, "Kong · /ai", size=28, font=CASCADIA, align="center", step=1)
+    s.text(1540, 446, "keys in vault", size=22, font=CASCADIA, color=MUTED, align="center", step=1)
+    s.text(1540, 482, "auto = cheapest", size=22, font=CASCADIA, color=AMBER, align="center", step=1)
+    for i, (prov, price, auto) in enumerate([("DeepSeek", "$", True), ("Qwen", "$$", False), ("GPT-4.1 mini", "$$$", False)]):
+        x = 1000 + i * 290
+        s.arrow((1540, 560), (x + 125, 650), color=AMBER if auto else MUTED, sw=3 if auto else 2,
+                style="solid" if auto else "dashed", step=1)
+        s.box(x, 660, 250, 110, stroke=AMBER if auto else INK, bg=CARD, rounded=20, step=1)
+        s.text(x + 125, 680, prov, size=28, font=NUNITO, align="center", step=1)
+        s.text(x + 125, 724, price + (" · Auto" if auto else ""), size=22, font=CASCADIA,
+               color=AMBER if auto else MUTED, align="center", step=1)
+    s.text(1390, 820, "Auto picks the cheapest. Travelers can pick any.", size=34, font=EXCALIFONT,
+           align="center", step=1)
+    s.chips(120, 880, ["AI Gateway models", "ai-prompt-decorator", "vault"], AMBER, step=2, max_x=900)
 
 
 @slide("Act 4 · In motion", """
-Three features use an LLM: Nest answers travelers, smart search turns "somewhere warm, under $800" into filters,
-and the support copilot drafts refund replies. Each calls its own provider with its own key from a config file.
-(click) Now all three call one endpoint, /ai/chat, with no key at all: they only send the question. Kong adds the
-key from its vault, adds the house instructions and sends it to OpenAI.
-(click) We want DeepSeek instead. One Terraform variable, no deploy, and all three features move with it.
-Demo: make act N=4, try smart search and Nest, then make act N=4 TF_ARGS="-var ai_provider=deepseek".
+The obvious way: the app talks to every provider itself, so it ships three SDKs and three API keys, and every new
+model is an app release.
+(click) With Kong's AI Gateway: Nest calls it and only says which model it wants. No key leaves the gateway, and the
+house instructions are added there too.
+(click) "auto" means the cheapest model that's up: Kong ranks the models by price, so Auto goes to DeepSeek. A traveler
+who picked Qwen or GPT-4.1 mini gets exactly that model. The label under each reply says which model answered.
+Demo: make act N=4, open Ask Nest, chat on Auto, then switch the model in the menu.
 """)
 def s_act4_motion(s: Slide):
-    scene_titles(s, 4, [(0, "API keys everywhere", CORAL), (1, "One endpoint, keys in Kong", INK),
-                        (2, "Switching provider is one variable", INK)])
-    # each feature: (name, who uses it, y, what it asks the LLM)
-    apps = [("Nest chat", "travelers", 320, "5 days in Tokyo, $2k?"),
-            ("smart search", "flights page", 470, "warm, December, < $800"),
-            ("support copilot", "support staff", 620, "draft refund reply")]
-    for title, sub, y, _ in apps:
+    scene_titles(s, 4, [(0, "Three SDKs, three keys in the app", CORAL), (1, "One AI Gateway, keys inside it", INK),
+                        (2, "Auto goes to the cheapest", INK)])
+    # each traveler: (who, the model they picked, y, what they ask, provider row it ends up on)
+    chats = [("traveler", "model: auto", 320, "5 days in Tokyo, $2k?", 0),
+             ("traveler", "model: qwen", 470, "warm in December?", 1),
+             ("traveler", "model: openai", 620, "pack for London?", 2)]
+    for title, sub, y, _, _ in chats:
         actor(s, 110, y, title, sub)
-    providers = [("OpenAI", 300), ("DeepSeek", 480), ("Qwen", 660)]
-    for name, y in providers:
-        target(s, 1440, y, 340, 140, name, [("active", AMBER, 1, 2)] if name == "OpenAI" else
-               [("active", AMBER, 2, None)] if name == "DeepSeek" else [], size=36)
-    gate(s, AMBER)
-    # before: each feature wires its own provider, with its own key
-    wiring = [(0, 0, "sk-proj-…"), (1, 1, "sk-ds-…"), (2, 2, "sk-qw-…"), (0, 2, "sk-qw-…"), (2, 0, "sk-proj-…")]
-    for a, prov, key in wiring:
-        track(s, (412, apps[a][2] + 46), (1430, providers[prov][1] + 70), until=1, flows=[
-            {"color": CORAL, "every": 2600, "speed": 340, "size": 6, "labels": [key], "until": 1}])
-    # after: one endpoint; the features only send their question
-    for i, (_, _, y, ask) in enumerate(apps):  # each feature reaches its own spot on the gate, so labels don't pile up
+    providers = [("DeepSeek", 300, "$ · cheapest"), ("Qwen", 480, "$$"), ("GPT-4.1 mini", 660, "$$$")]
+    for name, y, price in providers:
+        target(s, 1440, y, 340, 140, name, [(price, MUTED, 1, 2, 0)] + (
+            [("Auto → here", AMBER, 2, None, 0)] if name == "DeepSeek" else [(price, MUTED, 2, None, 0)]), size=34)
+    gate(s, AMBER, label="AI Gateway")
+    # before: the app wires every provider, with every key
+    keys = ["sk-ds-…", "sk-qw-…", "sk-proj-…"]
+    for c, (_, _, y, _, _) in enumerate(chats):
+        track(s, (412, y + 46), (1430, providers[c][1] + 70), until=1, flows=[
+            {"color": CORAL, "every": 2600, "speed": 340, "size": 6, "labels": [keys[c]], "until": 1}])
+    # after: one endpoint; Nest sends the question and a model name, Kong routes it with the key from its vault
+    for i, (_, _, y, ask, _) in enumerate(chats):  # each traveler reaches its own spot on the gate
         track(s, (412, y + 46), (GATE_X - 6, 430 + i * 145), step=1, flows=[
             {"color": INK, "every": 1900, "speed": 360, "size": 6, "labels": [ask], "from": 1}])
-    track(s, (GATE_X + GATE_W + 6, 575), (1430, 370), step=1, until=2, flows=[
-        {"color": AMBER, "every": 900, "speed": 420, "size": 7, "labels": ["+ key from vault"], "from": 1, "until": 2}])
-    track(s, (GATE_X + GATE_W + 6, 575), (1430, 550), step=2, flows=[
-        {"color": AMBER, "every": 900, "speed": 420, "size": 7, "labels": ["+ key from vault"], "from": 2}])
-    s.text(1440, 840, 'ai_provider = "deepseek"', size=26, font=CASCADIA, color=AMBER, step=2)
+    for i, (_, _, _, _, prov) in enumerate(chats):
+        track(s, (GATE_X + GATE_W + 6, 430 + i * 145), (1430, providers[prov][1] + 70), step=1, flows=[
+            {"color": AMBER, "every": 1900, "speed": 420, "size": 7, "labels": ["+ key from vault"], "from": 1}])
+    s.text(1440, 840, '"auto" → cheapest first', size=26, font=CASCADIA, color=AMBER, step=2)
 
 
 @slide("Act 5 · AI goes wrong", """
@@ -718,9 +724,9 @@ def s_act5(s: Slide):
     h = s.slack(120, 420, 780, name="Nadia", role="CISO", initials="N", color=CORAL,
                 message="People paste passport numbers into\nthe chat. And someone just tried to\njailbreak Nest.")
     s.slack(120, 420 + h + 30, 780, name="Omar", role="CFO", initials="O", color=CORAL,
-            message="Our OpenAI bill tripled. And what\nhappens when OpenAI goes down?")
+            message="Our AI bill tripled. And what\nhappens when a provider goes down?")
     pairs = [("Jailbreaks", "pattern + meaning guards"), ("PII leaks", "sanitize before the LLM"),
-             ("Runaway cost", "token budgets + semantic cache"), ("Provider outage", "fallback across 3 LLMs")]
+             ("Runaway cost", "token budgets + semantic cache"), ("Provider outage", "Auto fails over")]
     for i, (problem, fix) in enumerate(pairs):
         y = 200 + i * 170
         g_step = 1
@@ -735,23 +741,23 @@ def s_act5(s: Slide):
 Everything reaches the LLM: a traveler's passport number, and a jailbreak attempt. And every token is billed.
 (click) Kong in front. The jailbreak is stopped with a 400. The passport number is swapped for a placeholder before
 it leaves our network. Repeated questions come straight back from the semantic cache in 50 ms, for free.
-(click) OpenAI has an outage. Kong's attempts fail with 503, and the same requests are answered by DeepSeek.
-The traveler never notices.
-Demo: jailbreak, PII, token burn as a Free partner, cache hit, then make act N=5 with simulate_openai_outage=true.
+(click) DeepSeek, Auto's first choice, has an outage. Kong's attempts fail with 503, and Auto moves the same requests
+to the next cheapest model, Qwen. The traveler never notices, except that the label under the reply says Qwen.
+Demo: jailbreak, PII, token burn as a Free traveler, cache hit, then make act N=5 TF_ARGS="-var simulate_outage=deepseek".
 """)
 def s_act5_motion(s: Slide):
     scene_titles(s, 5, [(0, "Everything reaches the LLM", CORAL), (1, "Jailbreaks stop, PII never leaves", INK),
-                        (2, "OpenAI down? DeepSeek answers", INK)])
+                        (2, "DeepSeek down? Auto moves on", INK)])
     actor(s, 110, 320, "traveler", "chatting with Nest")
     actor(s, 110, 560, "jailbreaker", "prompt attack", CORAL, dashed=True)
-    target(s, 1440, 290, 340, 170, "OpenAI", [("bill: tripled", CORAL, 0, 1, 0), ("503 · outage", CORAL, 2, None, 0)],
+    target(s, 1440, 290, 340, 170, "DeepSeek", [("bill: tripled", CORAL, 0, 1, 0), ("503 · outage", CORAL, 2, None, 0)],
            pulse={"color": CORAL, "from": 0, "until": 1}, size=36)
-    target(s, 1440, 520, 340, 140, "DeepSeek", [("answering", LIME, 2, None)], size=36)
-    target(s, 1440, 700, 340, 120, "Qwen", [], size=36)
-    gate(s, CORAL)
+    target(s, 1440, 520, 340, 140, "Qwen", [("Auto answers here", LIME, 2, None)], size=36)
+    target(s, 1440, 700, 340, 120, "GPT-4.1 mini", [], size=36)
+    gate(s, CORAL, label="AI Gateway")
     passport = ["my passport is X1234567"]
     redacted = {"color": LIME, "labels": ["my passport is <PASSPORT>"]}
-    # traveler → OpenAI (problem and guarded), then → DeepSeek during the outage
+    # traveler on Auto → DeepSeek (problem and guarded), then → Qwen during the outage
     track(s, (412, 366), (1430, 370), until=2, flows=[
         {"color": INK, "every": 2300, "speed": 360, "size": 7, "labels": passport, "labelColor": CORAL, "until": 1},
         {"color": INK, "every": 2300, "speed": 360, "size": 7, "labels": passport, "labelColor": CORAL, "from": 1,
@@ -782,8 +788,8 @@ What happens to one chat message, in order. (click through each station)
 1. Kong checks the Keycloak token. 2. The prompt guard blocks known jailbreak patterns. 3. The semantic guard
 blocks the same intent in other words. 4. The sanitizer swaps the passport number for a placeholder before any LLM
 sees it. 5. The token budget for your plan. 6. The semantic cache answers reworded repeats in about 50 ms for $0.
-7. Kong adds the system prompt. 8. Priority fallback: OpenAI, then DeepSeek, then Qwen.
-Demo: jailbreak, PII, token burn as a Free partner, cache hit, and the OpenAI outage drill.
+7. Kong adds the system prompt. 8. The model the traveler picked, or Auto: cheapest first, failing over to the next.
+Demo: jailbreak, PII, token burn as a Free traveler, cache hit, and the DeepSeek outage drill.
 """)
 def s_anatomy(s: Slide):
     s.heading("Anatomy of an AI request", "Act 5 · under the hood", CORAL)
@@ -797,7 +803,7 @@ def s_anatomy(s: Slide):
         ("Over budget?", "ai-rate-limiting-advanced", CORAL),
         ("Seen it before?", "ai-semantic-cache", LIME),
         ("House rules", "ai-prompt-decorator", AMBER),
-        ("Which LLM?", "OpenAI → DeepSeek → Qwen", AMBER),
+        ("Which LLM?", "picked, or auto = cheapest", AMBER),
     ]
     bw, bh, gx = 380, 150, 56
     for i, (q, plugin, c) in enumerate(stations):
@@ -892,9 +898,9 @@ def s_act6_motion(s: Slide):
 
 @slide("Act 7 · Agents", """
 Act 7, the finale. The CEO noticed customers asking their own AI assistants to book trips.
-(click) An agent needs two things: a brain (an LLM) and hands (tools). With Kong, both go through the gateway.
+(click) An agent needs two things: a brain (an LLM) and hands (tools). Both go through Kong's AI Gateway.
 The brain calls /ai/v1, with the same guards and token budgets as Nest. The hands call /mcp, with OAuth via
-Keycloak, and every tool is one of our REST operations.
+Keycloak; every tool is one of our REST operations, called through the API gateway, so its rules still apply.
 """)
 def s_act6(s: Slide):
     act_card(s, 7, "Agents")
@@ -910,28 +916,29 @@ def s_act6(s: Slide):
         s.text(1440, y + 20, part, size=40, font=EXCALIFONT, step=1)
         s.text(1796, y + 30, route, size=28, font=CASCADIA, color=CYAN, align="right", step=1)
         s.text(1440, y + 84, why, size=21, font=CASCADIA, color=MUTED, step=1)
-    s.text(1430, 760, "Both through Kong.", size=48, font=EXCALIFONT, align="center", step=1)
-    s.chips(120, 860, ["ai-mcp-proxy", "ai-mcp-oauth2", "ai-proxy-advanced", "key-auth"], CYAN, step=2,
+    s.text(1430, 760, "Both through the AI Gateway.", size=48, font=EXCALIFONT, align="center", step=1)
+    s.chips(120, 860, ["MCP server", "MCP OAuth", "AI Gateway model", "key-auth"], CYAN, step=2,
             max_x=900)
 
 
 @slide("Act 7 · In motion", """
 Agents arrive. Today they'd call our APIs directly with whatever key they found, and a free agent can flood bookings.
 Their LLM calls carry provider keys from the agent's config.
-(click) With Kong, the agent's hands, its tool calls, go through /mcp with a Keycloak token, and only Premium may
-use the tools. Its brain, its LLM calls, go through /ai/v1 with the same guards and token budgets as Nest.
+(click) With Kong's AI Gateway, the agent's hands, its tool calls, go through /mcp with a Keycloak token, and only
+Premium may use the tools; each call reaches the API through the API gateway. Its brain, its LLM calls, go through
+/ai/v1 with the same guards and token budgets as Nest.
 The free agent gets 403.
 Demo: connect the MCP client, list tools as Free (none), then as Premium book a real trip.
 """)
 def s_act6_motion(s: Slide):
     scene_titles(s, 7, [(0, "Agents call our APIs with no rules", CORAL),
-                        (1, "Brain and hands, both through Kong", INK)])
+                        (1, "Brain and hands, both via the AI Gateway", INK)])
     actor(s, 110, 330, "agent", "Premium", CYAN)
     actor(s, 110, 640, "agent", "Free", CYAN, dashed=True)
-    target(s, 1440, 290, 340, 160, "LLMs", [("OpenAI · DeepSeek · Qwen", MUTED, 0, None)], size=36)
+    target(s, 1440, 290, 340, 160, "LLMs", [("DeepSeek · Qwen · GPT-4.1", MUTED, 0, None)], size=36)
     target(s, 1440, 500, 340, 150, "flights-svc", [], size=36)
     target(s, 1440, 690, 340, 150, "bookings-svc", [], pulse={"color": CORAL, "from": 0, "until": 1}, size=36)
-    gate(s, CYAN, label="Kong")
+    gate(s, CYAN, label="AI Gateway")
     s.text(GATE_X + GATE_W / 2, 936, "/mcp · /ai/v1", size=22, font=CASCADIA, color=CYAN, align="center", step=1)
     # before
     track(s, (412, 376), (1430, 360), until=1, flows=[
@@ -953,9 +960,9 @@ def s_act6_motion(s: Slide):
 
 
 @slide("Tools from operations", """
-How the hands work. Every MCP tool is one OpenAPI operation, attached to the route that openapi2kong generated
-for that operation. So a tool call runs through exactly the same plugins as an API call: token check, plan ACL,
-rate limits, request validation.
+How the hands work. Every MCP tool on the AI Gateway is one OpenAPI operation (method and path from the same spec
+openapi2kong uses), and the AI Gateway calls it through the API gateway with the agent's token. So a tool call runs
+through exactly the same plugins as an API call: token check, plan ACL, rate limits, request validation.
 Demo: connect the MCP client as a Free partner, it gets no tools. As Premium, it searches flights and books a real
 trip, which shows up in bookings_db and in Grafana.
 """)
@@ -966,7 +973,7 @@ def s_mcp(s: Slide):
     s.text(270, 470, "Premium token", size=24, font=CASCADIA, color=MUTED, align="center")
     s.arrow((432, 455), (552, 455), color=CYAN, sw=3)
     s.box(560, 300, 340, 310, stroke=INK, bg=CARD, rounded=30, sw=3)
-    s.text(730, 326, "Kong /mcp", size=42, font=EXCALIFONT, align="center")
+    s.text(730, 326, "AI Gateway /mcp", size=42, font=EXCALIFONT, align="center")
     for k, label in enumerate(["OAuth · Keycloak", "ACL · premium", "rate limit"]):
         s.text(730, 410 + k * 56, label, size=24, font=CASCADIA, color=[VIOLET, VIOLET, LIME][k], align="center")
     tools = [("search_flights", "GET /api/flights"), ("get_flight", "GET /api/flights/{id}"),

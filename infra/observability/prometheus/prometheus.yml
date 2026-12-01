@@ -1,10 +1,15 @@
-# Prometheus for the TripNest demo: scrapes the Kong data plane's status listener (prometheus plugin, act 1+).
+# Prometheus for the TripNest demo: scrapes both data planes' status listeners (the prometheus plugin on the API
+# gateway, the prometheus policy on the AI Gateway; act 1+).
 global:
   scrape_interval: 5s      # short, so the dashboard reacts while you demo
   evaluation_interval: 5s
 
 scrape_configs:
-  - job_name: kong
+  - job_name: kong # the API gateway: requests, latency, status codes per route and consumer
     metrics_path: /metrics
     static_configs:
       - targets: ["kong:8100"]
+  - job_name: kong-ai-gateway # the AI Gateway: LLM tokens, cost and latency per model and provider
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["ai-gateway:8100"]

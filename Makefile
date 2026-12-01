@@ -2,20 +2,24 @@
 
 # The local runtime is split into stacks, one compose project each (infra/<stack>/compose.yml), all on the shared
 # `tripnest` network so they reach each other by service name. Start them together (make up) or one at a time.
-STACKS   := data apps identity observability gateway
+STACKS   := data apps identity observability api-gateway ai-gateway
 NETWORK  := tripnest
 ENV_FILE := $(if $(wildcard infra/.env),--env-file infra/.env)
 compose   = docker compose $(ENV_FILE) -f infra/$(1)/compose.yml
 BASE_URL ?= http://localhost:8080
 
-# Terraform runs in Docker (pinned), like the tests, and talks to Konnect (the control plane) over the internet.
+# Terraform runs in Docker (pinned), like the tests, and talks to Konnect over the internet. Two control planes, two
+# Terraform roots: the API gateway (infra/api-gateway/kong: web app + REST APIs) and the AI Gateway
+# (infra/ai-gateway/kong: LLMs + MCP). make act applies both.
 # The Konnect token comes from infra/.env and is passed through the environment, so it never shows in command lines.
 export TF_VAR_konnect_token := $(shell sed -n 's/^KONNECT_TOKEN=//p' infra/.env 2>/dev/null | tr -d '"'"'"' ')
 TF_IMAGE   := hashicorp/terraform:1.17.1
 TF_RUN     := docker run --rm -u $$(id -u):$$(id -g) -e HOME=/tmp \
-              -e TF_VAR_konnect_token -e TF_VAR_public_url -e TF_VAR_mcp_client_api_key \
-              -v "$(CURDIR)/infra:/infra" -w /infra/gateway/kong
-TF         := $(TF_RUN) $(TF_IMAGE)
+              -e TF_VAR_konnect_token -e TF_VAR_public_url -e TF_VAR_public_ai_url -e TF_VAR_mcp_client_api_key \
+              -v "$(CURDIR)/infra:/infra"
+TF         := $(TF_RUN) -w /infra/api-gateway/kong $(TF_IMAGE)
+TF_AI      := $(TF_RUN) -w /infra/ai-gateway/kong $(TF_IMAGE)
+AI_URL     := http://localhost:8010
 DECK_IMAGE := kong/deck:v1.69.0
 DP_CERT    := infra/secrets/konnect-dp.crt
 DP_KEY     := infra/secrets/konnect-dp.key
@@ -37,11 +41,11 @@ passwords: ## Show the demo logins (from infra/secrets/demo.env)
 network: ## Create the shared Docker network the stacks join (done by every up-* target)
 	@docker network inspect $(NETWORK) >/dev/null 2>&1 || docker network create $(NETWORK) >/dev/null
 
-up: up-data up-apps up-identity up-observability ## Start data, apps, identity and observability (Kong is separate: make kong-up)
+up: up-data up-apps up-identity up-observability ## Start data, apps, identity and observability (the gateways are separate)
 	@echo "\nTripNest is starting → $(BASE_URL)  ·  Grafana http://localhost:3000  ·  Jaeger http://localhost:16686"
-	@echo "Kong is separate: make act N=1 && make kong-up   (make ps to watch health)"
+	@echo "The gateways are separate: make act N=1 && make kong-up ai-up   (make ps to watch health)"
 
-up-data: network ## Start PostgreSQL and wait until it is healthy
+up-data: network ## Start PostgreSQL and Redis and wait until they are healthy
 	$(call compose,data) up -d --wait
 
 up-apps: up-data ## Build and start the flights, hotels and bookings services and the web front end
@@ -53,7 +57,9 @@ up-identity: secrets network ## Start Keycloak
 up-observability: secrets network ## Start the OTel Collector, Jaeger, Loki, Prometheus and Grafana
 	$(call compose,observability) up -d
 
-up-gateway: kong-up ## Same as make kong-up
+up-api-gateway: kong-up ## Same as make kong-up
+
+up-ai-gateway: ai-up ## Same as make ai-up
 
 down: ## Stop every stack (keeps data)
 	@for s in $(call reverse,$(STACKS)); do $(call compose,$$s) down; done
@@ -86,7 +92,7 @@ test: ## Run unit tests (in a throwaway Python container)
 		&& pip install -q --root-user-action=ignore /tmp/common -r requirements.txt pytest \
 		&& python -m pytest -q -p no:cacheprovider tests"
 
-web-test: ## Run the web app unit tests (smart-search parsing)
+web-test: ## Run the web app unit tests (Nest chat: messages, Kong's reply headers, errors, rendering)
 	docker run --rm -v "$(CURDIR)/apps/frontend/web:/src:ro" -w /src node:24-slim sh -c 'node --test tests/*.test.ts'
 
 smoke: ## End-to-end check against the running stack
@@ -95,14 +101,15 @@ smoke: ## End-to-end check against the running stack
 web-dev: ## Run the front end with hot reload (services must be up)
 	cd apps/frontend/web && npm install && npm run dev
 
-# --- Kong configuration (Terraform, infra/gateway/kong) ----------------------------------
+# --- Kong configuration in Konnect (Terraform: infra/api-gateway/kong, infra/ai-gateway/kong) ---
 
 kong-generate: ## Generate services + routes from the OpenAPI specs (openapi2kong → kong2tf)
-	DECK_IMAGE=$(DECK_IMAGE) ./infra/gateway/kong/apiops/generate.sh
+	DECK_IMAGE=$(DECK_IMAGE) ./infra/api-gateway/kong/apiops/generate.sh
 	$(TF) fmt openapi.generated.tf >/dev/null
 
-kong-init: ## Download the Kong Terraform provider
+kong-init: ## Download the Konnect Terraform provider (both gateways)
 	$(TF) init -input=false
+	$(TF_AI) init -input=false
 
 konnect-cert: ## Create the local data plane's key + certificate (once; the key never leaves this laptop)
 	@mkdir -p infra/secrets
@@ -111,48 +118,77 @@ konnect-cert: ## Create the local data plane's key + certificate (once; the key 
 	    -subj "/CN=kong_clustering" -keyout $(DP_KEY) -out $(DP_CERT) 2>/dev/null \
 	  && chmod 600 $(DP_KEY) && echo "Created $(DP_CERT) and $(DP_KEY)"; fi
 
-kong-validate: konnect-cert kong-generate kong-init ## Regenerate from the specs, then check all 7 acts (offline)
+kong-validate: konnect-cert kong-generate kong-init ## Regenerate from the specs, then check all 7 acts on both gateways (offline)
 	$(TF) fmt -check -diff
 	$(TF) validate
+	$(TF_AI) fmt -check -diff
+	$(TF_AI) validate
 	@for a in 1 2 3 4 5 6 7; do \
-	  $(TF) plan -input=false -refresh=false -lock=false -var act=$$a -var mcp_client_api_key=validate >/dev/null \
-	    && echo "  act $$a ok" || exit 1; \
+	  $(TF) plan -input=false -refresh=false -lock=false -var act=$$a >/dev/null \
+	  && $(TF_AI) plan -input=false -refresh=false -lock=false -var act=$$a -var mcp_client_api_key=validate >/dev/null \
+	    && echo "  act $$a ok (API gateway + AI Gateway)" || exit 1; \
 	done
 
-act: konnect-cert ## Put Kong (in Konnect) into an act's state: make act N=3 [TF_ARGS="-var ai_provider=deepseek"]
-	@test -n "$(N)" || { echo "usage: make act N=<1-7> [TF_ARGS=...]"; exit 1; }
+act: konnect-cert ## Put both gateways (in Konnect) into an act's state: make act N=5 [AI_ARGS="-var simulate_outage=deepseek"]
+	@test -n "$(N)" || { echo "usage: make act N=<1-7> [TF_ARGS=... for the API gateway] [AI_ARGS=... for the AI Gateway]"; exit 1; }
 	@test -n "$$TF_VAR_konnect_token" || { echo "Add KONNECT_TOKEN=kpat_... to infra/.env first"; exit 1; }
 	@python3 infra/scripts/konnect_sync.py snapshot
 	$(TF) apply -input=false -auto-approve -var act=$(N) $(TF_ARGS)
+	$(TF_AI) apply -input=false -auto-approve -var act=$(N) $(AI_ARGS)
 	@python3 infra/scripts/konnect_sync.py wait
+	@if [ $(N) -ge 4 ] && docker ps --format '{{.Names}}' | grep -q '^tripnest-ai-gateway-ai-gateway-1$$'; then \
+	  printf "Waiting for the AI Gateway to receive its configuration"; \
+	  for i in $$(seq 1 30); do \
+	    if [ "$$(curl -s -o /dev/null -w '%{http_code}' $(AI_URL)/ai/models)" = "200" ]; then echo " received."; break; fi; \
+	    printf "."; sleep 2; [ $$i -eq 30 ] && echo " not yet: check 'docker logs tripnest-ai-gateway-ai-gateway-1'"; \
+	  done; true; fi
 
-kong-plan: konnect-cert ## Show what an act would change in Konnect: make kong-plan N=4
+kong-plan: konnect-cert ## Show what an act would change in Konnect, on both gateways: make kong-plan N=4
 	@test -n "$(N)" || { echo "usage: make kong-plan N=<1-7>"; exit 1; }
 	$(TF) plan -input=false -var act=$(N) $(TF_ARGS)
+	$(TF_AI) plan -input=false -var act=$(N) $(AI_ARGS)
 
-kong-up: network ## Start the gateway stack: Kong data plane (connected to Konnect, after make act N=…), Redis, PII service
+kong-up: network ## Start the API gateway's data plane, connected to Konnect (after make act N=…)
 	@$(TF) output -json data_plane_env > infra/secrets/konnect-dp.json 2>/dev/null \
 	  || { echo "No control plane yet: run make act N=1 first"; exit 1; }
 	@python3 -c 'import json; print("\n".join(f"{k}={v}" for k, v in json.load(open("infra/secrets/konnect-dp.json")).items()))' \
 	  > infra/secrets/konnect-dp.env
-	@KONNECT_DP_CERT="$$(cat $(DP_CERT))" KONNECT_DP_KEY="$$(cat $(DP_KEY))" $(call compose,gateway) up -d
+	@KONNECT_DP_CERT="$$(cat $(DP_CERT))" KONNECT_DP_KEY="$$(cat $(DP_KEY))" $(call compose,api-gateway) up -d
 	@printf "Waiting for Kong to receive its configuration from Konnect"
 	@for i in $$(seq 1 45); do \
 	  code=$$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/); \
 	  if [ "$$code" != "404" ] && [ "$$code" != "000" ]; then echo " ready."; break; fi; printf "."; sleep 2; \
-	  if [ $$i -eq 45 ]; then echo " still no routes after 90s: check 'docker logs tripnest-gateway-kong-1'"; fi; \
+	  if [ $$i -eq 45 ]; then echo " still no routes after 90s: check 'docker logs tripnest-api-gateway-kong-1'"; fi; \
 	done
-	@echo "Kong data plane → http://localhost:8000  (Konnect › Gateway Manager › tripnest)"
+	@echo "API gateway → http://localhost:8000  (Konnect › Gateway Manager › tripnest)"
 
-kong-down: ## Stop the gateway stack (the configuration stays in Konnect)
-	$(call compose,gateway) down
+kong-down: ## Stop the API gateway's data plane (the configuration stays in Konnect)
+	$(call compose,api-gateway) down
 
-kong-destroy: ## Remove everything Terraform created in Konnect, including the control plane
+ai-up: network ## Start the AI Gateway's data plane and the PII service, connected to Konnect (after make act N=…)
+	@$(TF_AI) output -json data_plane_env > infra/secrets/ai-gateway-dp.json 2>/dev/null \
+	  || { echo "No AI Gateway yet: run make act N=1 first"; exit 1; }
+	@python3 -c 'import json; print("\n".join(f"{k}={v}" for k, v in json.load(open("infra/secrets/ai-gateway-dp.json")).items()))' \
+	  > infra/secrets/ai-gateway-dp.env
+	@KONNECT_DP_CERT="$$(cat $(DP_CERT))" KONNECT_DP_KEY="$$(cat $(DP_KEY))" $(call compose,ai-gateway) up -d
+	@printf "Waiting for the AI Gateway data plane"
+	@for i in $$(seq 1 45); do \
+	  code=$$(curl -s -o /dev/null -w '%{http_code}' $(AI_URL)/); \
+	  if [ "$$code" != "000" ]; then echo " up."; break; fi; printf "."; sleep 2; \
+	  if [ $$i -eq 45 ]; then echo " not up after 90s: check 'docker logs tripnest-ai-gateway-ai-gateway-1'"; fi; \
+	done
+	@echo "AI Gateway → $(AI_URL)  (Konnect › AI Gateway › tripnest-ai)"
+
+ai-down: ## Stop the AI Gateway's data plane (the configuration stays in Konnect)
+	$(call compose,ai-gateway) down
+
+kong-destroy: ## Remove everything Terraform created in Konnect, including both control planes
+	$(TF_AI) destroy -input=false -auto-approve
 	$(TF) destroy -input=false -auto-approve
 
-specs: ## Re-export the services' OpenAPI specs into infra/gateway/kong/specs (oas-validation uses them)
+specs: ## Re-export the services' OpenAPI specs into infra/api-gateway/kong/specs (oas-validation uses them)
 	docker run --rm -e OWNER=$$(id -u):$$(id -g) \
-		-v "$(CURDIR)/apps/backend:/src:ro" -v "$(CURDIR)/infra/gateway/kong/specs:/out" \
+		-v "$(CURDIR)/apps/backend:/src:ro" -v "$(CURDIR)/infra/api-gateway/kong/specs:/out" \
 		-v "$(CURDIR)/infra/scripts/export-specs.sh:/export-specs.sh:ro" \
 		python:3.13-slim sh /export-specs.sh
 
@@ -165,5 +201,5 @@ slides: ## Present the deck offline → http://127.0.0.1:8765/presenter.html (S 
 slides-build: ## Regenerate slides/slides.excalidraw from slides/build.py
 	python3 slides/build.py
 
-.PHONY: help secrets passwords network up up-data up-apps up-identity up-observability up-gateway down clean ps logs reset test web-test smoke web-dev slides slides-build kong-generate kong-init \
-	konnect-cert kong-validate act kong-plan kong-up kong-down kong-destroy specs
+.PHONY: help secrets passwords network up up-data up-apps up-identity up-observability up-api-gateway up-ai-gateway down clean ps logs reset test web-test smoke web-dev slides slides-build kong-generate kong-init \
+	konnect-cert kong-validate act kong-plan kong-up kong-down ai-up ai-down kong-destroy specs

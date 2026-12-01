@@ -4,9 +4,6 @@
 # The tunnel URL on stage (no trailing slash).
 # public_url = "https://tripnest.example.ngrok.app"
 
-# Act 6: API key the MCP client app uses for /ai/v1 (or export TF_VAR_mcp_client_api_key).
-# mcp_client_api_key = "change-me"
-
 # Tune limits for rehearsals.
 # anonymous_requests_per_minute = 20
 # canary_percentage             = 10

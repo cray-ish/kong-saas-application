@@ -1,0 +1,67 @@
+# TripNest stack: ai-gateway. The Kong AI Gateway data plane (managed from Konnect) and the PII service it calls.
+#
+#   make ai-up        start it, connected to the AI Gateway in Konnect (after make act N=…)
+#   make ai-down      stop it (the configuration stays in Konnect)
+#
+# Everything AI goes through here, never through the API gateway: Nest's chat (/ai), the model list (/ai/models),
+# the agent's OpenAI-compatible endpoint (/ai/v1) and the MCP server (/mcp), whose tools call the REST APIs through
+# the API gateway. Its configuration (models, providers, policies, consumers) is Terraform in kong/ and lives in
+# Konnect. Redis (semantic cache, token budgets) is in the data stack.
+
+name: tripnest-ai-gateway
+
+services:
+  # `make ai-up` writes the AI Gateway's Konnect endpoints to ../secrets/ai-gateway-dp.env and passes the data plane
+  # certificate + key (the same laptop key pair as the API gateway) in KONNECT_DP_CERT / KONNECT_DP_KEY.
+  ai-gateway:
+    image: kong/kong-ai-gateway:2.3.3
+    restart: unless-stopped
+    env_file:
+      - path: ../secrets/ai-gateway-dp.env
+        required: false
+    environment:
+      KONG_ROLE: data_plane
+      KONG_DATABASE: "off"
+      KONG_KONNECT_MODE: "on"
+      KONG_VITALS: "off"
+      KONG_CLUSTER_MTLS: pki
+      KONG_CLUSTER_CERT: ${KONNECT_DP_CERT:-}
+      KONG_CLUSTER_CERT_KEY: ${KONNECT_DP_KEY:-}
+      KONG_LUA_SSL_TRUSTED_CERTIFICATE: system
+      KONG_NGINX_WORKER_PROCESSES: "2"
+      # Kong's default DNS caching, on purpose (unlike the API gateway): failover retries can only use cached
+      # addresses, so the providers' DNS entries must outlive a few seconds for Auto to move on to the next model.
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_STATUS_LISTEN: 0.0.0.0:8100 # /metrics for Prometheus (AI metrics: tokens, cost, latency per model)
+      KONG_TRACING_INSTRUMENTATIONS: all
+      KONG_TRACING_SAMPLING_RATE: "1.0"
+      # Secrets for the env vault ({vault://tripnest/...}), from infra/.env. Each LLM value is the full Authorization
+      # header ("Bearer ..."). Empty until you add them.
+      TRIPNEST_OPENAI_AUTH_HEADER: ${TRIPNEST_OPENAI_AUTH_HEADER:-}
+      TRIPNEST_DEEPSEEK_AUTH_HEADER: ${TRIPNEST_DEEPSEEK_AUTH_HEADER:-}
+      TRIPNEST_DASHSCOPE_AUTH_HEADER: ${TRIPNEST_DASHSCOPE_AUTH_HEADER:-}
+      TRIPNEST_KONNECT_METERING_TOKEN: ${TRIPNEST_KONNECT_METERING_TOKEN:-}
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    ports:
+      - "127.0.0.1:8010:8000" # the AI entrance: Nest, the agent's LLM calls and MCP (a second tunnel hostname later)
+      - "127.0.0.1:8110:8100"
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    depends_on: [pii-service]
+
+  # Kong's PII anonymizer for the ai-sanitizer policy (act 5). English model only: 1 GB instead of the 12 GB
+  # all-language image.
+  pii-service:
+    image: kong/ai-pii-service:v0.4.0-en
+    restart: unless-stopped
+    environment:
+      GUNICORN_WORKERS: "1"
+
+networks:
+  default:
+    name: tripnest
+    external: true

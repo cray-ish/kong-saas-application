@@ -1,4 +1,5 @@
-# TripNest stack: data. PostgreSQL with one database + user per service (created by postgres/init on first start).
+# TripNest stack: data. PostgreSQL with one database + user per service (created by postgres/init on first start),
+# and Redis for both gateways.
 #
 #   make up-data      start it (and wait until it is healthy)      make down-data    stop it (keeps data)
 #
@@ -26,6 +27,17 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  # Redis Stack, shared by both gateways: rate-limit counters (API gateway, act 2+), and token budgets plus the vector
+  # store for the semantic cache and semantic prompt guard (AI Gateway, act 5).
+  redis:
+    image: redis/redis-stack-server:7.4.0-v8
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
 volumes:
   app-db-data:

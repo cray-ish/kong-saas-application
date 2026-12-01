@@ -1,12 +1,13 @@
 # =======================================================================================
-# Konnect: the control plane and the trust between it and the local data plane.
+# Konnect: the API gateway's control plane and the trust between it and the local data plane.
+# APIs only: LLM and MCP traffic has its own control plane, the AI Gateway (infra/ai-gateway/kong).
 # Everything in the act files is created on this control plane; the Kong container on the laptop connects to it as a
 # hybrid data plane, receives the configuration and the Enterprise entitlements, and reports analytics back.
 # =======================================================================================
 
 resource "konnect_gateway_control_plane" "tripnest" {
   name        = var.control_plane_name
-  description = "TripNest demo: services, AI Gateway and MCP, configured with Terraform (infra/gateway/kong)"
+  description = "TripNest demo: the REST APIs and the web app, configured with Terraform (infra/api-gateway/kong)"
   # A hybrid control plane: Konnect stores it as CLUSTER_TYPE_CONTROL_PLANE (CLUSTER_TYPE_HYBRID is accepted on create
   # but read back as CONTROL_PLANE, and any difference here forces Terraform to REPLACE the control plane).
   cluster_type = "CLUSTER_TYPE_CONTROL_PLANE"

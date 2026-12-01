@@ -1,12 +1,14 @@
-# TripNest stack: gateway. The Kong hybrid data plane (managed from Konnect) and the backends its plugins call.
+# TripNest stack: api-gateway. The Kong Gateway hybrid data plane for the REST APIs, managed from Konnect.
 #
 #   make kong-up      start it, connected to the Konnect control plane (after make act N=…)
 #   make kong-down    stop it (the configuration stays in Konnect)
 #
-# Kong's configuration is Terraform in kong/ and lives in Konnect; nothing is configured on these containers directly.
-# Kong reaches the other stacks (apps, identity, observability) by name over the shared `tripnest` network.
+# Only API traffic goes through here: the web app, flights, hotels, bookings, Keycloak at /auth and the developer
+# portal. Everything AI (LLMs, MCP) runs on the AI Gateway (infra/ai-gateway). Kong's configuration is Terraform in
+# kong/ and lives in Konnect; nothing is configured on this container directly. It reaches the other stacks by name
+# over the shared `tripnest` network (Redis is in the data stack).
 
-name: tripnest-gateway
+name: tripnest-api-gateway
 
 services:
   # `make kong-up` writes the Konnect endpoints to ../secrets and passes the data plane certificate + key in
@@ -39,39 +41,18 @@ services:
       KONG_STATUS_LISTEN: 0.0.0.0:8100 # /metrics for Prometheus, /status for health
       KONG_TRACING_INSTRUMENTATIONS: all
       KONG_TRACING_SAMPLING_RATE: "1.0"
-      # Secrets for the env vault ({vault://tripnest/...}), from infra/.env. Empty until you add them.
-      TRIPNEST_OPENAI_AUTH_HEADER: ${TRIPNEST_OPENAI_AUTH_HEADER:-}
-      TRIPNEST_DEEPSEEK_AUTH_HEADER: ${TRIPNEST_DEEPSEEK_AUTH_HEADER:-}
-      TRIPNEST_DASHSCOPE_AUTH_HEADER: ${TRIPNEST_DASHSCOPE_AUTH_HEADER:-}
+      # Secret for the env vault ({vault://tripnest/...}), from infra/.env: usage events for Metering & Billing (act 6).
       TRIPNEST_KONNECT_METERING_TOKEN: ${TRIPNEST_KONNECT_METERING_TOKEN:-}
     ulimits:
       nofile: { soft: 65536, hard: 65536 }
     ports:
-      - "127.0.0.1:8000:8000" # the one public entrance (the tunnel points here later)
+      - "127.0.0.1:8000:8000" # the one public entrance for the web app and the APIs (the tunnel points here later)
       - "127.0.0.1:8100:8100"
     healthcheck:
       test: ["CMD", "kong", "health"]
       interval: 5s
       timeout: 5s
       retries: 20
-    depends_on: [redis, pii-service]
-
-  # Redis Stack: shared rate-limit counters (act 2+) and the vector store for the semantic cache / guard (act 5).
-  redis:
-    image: redis/redis-stack-server:7.4.0-v8
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
-  # Kong's PII anonymizer for ai-sanitizer (act 5). English model only: 1 GB instead of the 12 GB all-language image.
-  pii-service:
-    image: kong/ai-pii-service:v0.4.0-en
-    restart: unless-stopped
-    environment:
-      GUNICORN_WORKERS: "1"
 
 networks:
   default:

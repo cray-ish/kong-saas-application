@@ -59,11 +59,8 @@ locals {
     upstream_headers_claims = local.identity_header_claims
     upstream_headers_names  = local.identity_header_names
 
-    # Act 6: billed clients (partners, the agent) map to their Kong consumer so usage is metered per customer.
-    # Everyone else (travelers) carries on without a consumer.
-    consumer_claims   = local.on.billing ? [[var.identity_claims.client_id]] : null
-    consumer_by       = local.on.billing ? ["username"] : null
-    consumer_optional = local.on.billing ? true : null
+    # No consumer mapping (consumer_claims): Kong 3.16 allows it or consumer_groups_claim, not both, and the plans need
+    # the groups. Billing (act 6) reads the customer from X-Client-Id, set above from the token's client claim.
   }
 
   # The generated API services, so every operation is covered. Search stays open to anonymous callers.

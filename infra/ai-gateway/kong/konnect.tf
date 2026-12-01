@@ -1,0 +1,128 @@
+# =======================================================================================
+# Konnect: the TripNest AI Gateway, its trust with the local data plane, and the policies on from day one.
+# A separate control plane from the API gateway (infra/api-gateway/kong): every LLM call and every MCP tool call
+# goes through this one. Its data plane (infra/ai-gateway/compose.yml) connects as a hybrid node.
+# =======================================================================================
+
+resource "konnect_ai_gateway" "tripnest" {
+  name            = var.gateway_name
+  display_name    = "TripNest AI Gateway"
+  description     = "TripNest demo: Nest's models, AI guardrails, the agent's LLM endpoint and the MCP server, configured with Terraform (infra/ai-gateway/kong)"
+  deployment_type = "hybrid"
+  labels          = { project = "tripnest", managed_by = "terraform" }
+}
+
+# The data plane proves who it is with the laptop's certificate (the same key pair as the API gateway's data plane).
+# Only the public part is uploaded; the private key stays in infra/secrets.
+resource "konnect_ai_gateway_data_plane_certificate" "laptop" {
+  gateway_id = local.gw
+  title      = "tripnest-laptop"
+  cert       = try(file("${path.module}/${var.data_plane_cert_path}"), "")
+
+  lifecycle {
+    precondition {
+      condition     = can(file("${path.module}/${var.data_plane_cert_path}"))
+      error_message = "No data plane certificate at infra/secrets/konnect-dp.crt. Run: make konnect-cert"
+    }
+  }
+}
+
+# Secrets ({vault://tripnest/<name>}) come from the data plane's environment: TRIPNEST_<NAME>, from infra/.env.
+resource "konnect_ai_gateway_vault" "env" {
+  gateway_id = local.gw
+  env = {
+    name   = local.vault
+    config = { prefix = "TRIPNEST_" }
+  }
+}
+
+locals {
+  gw    = konnect_ai_gateway.tripnest.id
+  vault = "tripnest"
+
+  # Feature switches, one per act. Acts are cumulative.
+  on = {
+    ai         = var.act >= 4
+    governance = var.act >= 5
+    semantic   = var.act >= 5 && var.semantic # embeddings-based guard and cache (need the OpenAI key)
+    billing    = var.act >= 6
+    agents     = var.act >= 7
+  }
+
+  labels = { project = "tripnest", managed_by = "terraform" }
+
+  secret = {
+    embeddings_auth_header = "{vault://${local.vault}/openai-auth-header}"
+    konnect_metering_token = "{vault://${local.vault}/konnect-metering-token}"
+  }
+
+  # ---- Identity: Keycloak, the same realm and token issuer as the API gateway ----
+  keycloak_realm_path = "/realms/${var.keycloak_realm}"
+  issuer_internal     = "${var.keycloak_internal_url}${local.keycloak_realm_path}"
+  issuer_public       = "${var.public_url}/auth${local.keycloak_realm_path}"
+  oidc_discovery      = "${local.issuer_internal}/.well-known/openid-configuration"
+
+  redis = { host = var.redis.host, port = var.redis.port }
+}
+
+# ---- Observability, from the first request: metrics (AI tokens, cost, latency per model) and traces/logs ----------
+resource "konnect_ai_gateway_policy" "prometheus" {
+  gateway_id   = local.gw
+  name         = "prometheus"
+  display_name = "Prometheus metrics, including AI tokens and cost"
+  type         = "prometheus"
+  global       = true
+  config = jsonencode({
+    status_code_metrics = true
+    latency_metrics     = true
+    bandwidth_metrics   = true
+    per_consumer        = true
+    ai_metrics          = true
+  })
+  labels = local.labels
+}
+
+resource "konnect_ai_gateway_policy" "opentelemetry" {
+  gateway_id   = local.gw
+  name         = "opentelemetry"
+  display_name = "Traces and logs to the OpenTelemetry Collector"
+  type         = "opentelemetry"
+  global       = true
+  config = jsonencode({
+    traces_endpoint = "${var.otel_endpoint}/v1/traces"
+    logs_endpoint   = "${var.otel_endpoint}/v1/logs"
+    access_logs     = { endpoint = "${var.otel_endpoint}/v1/logs" }
+    sampling_rate   = 1
+    resource_attributes = {
+      "service.name"           = "kong-ai-gateway"
+      "deployment.environment" = "demo"
+    }
+    propagation                      = { extract = ["w3c", "b3"], inject = ["w3c"], default_format = "w3c" }
+    http_response_header_for_traceid = "X-Trace-Id"
+  })
+  labels = local.labels
+}
+
+# The web app is served by the API gateway, so Nest calls the AI Gateway from another origin: allow it, and let the
+# page read what Kong says about each reply (model, cache, token budget).
+resource "konnect_ai_gateway_policy" "cors" {
+  gateway_id   = local.gw
+  name         = "cors"
+  display_name = "Browser access from the TripNest web app"
+  type         = "cors"
+  global       = true
+  config = jsonencode({
+    origins = var.web_origins
+    methods = ["GET", "POST", "OPTIONS"]
+    headers = ["Authorization", "Content-Type"]
+    # The token budget headers are numbered by the budget rule that matched: one per plan, plus the fallback (act 5).
+    exposed_headers = concat(
+      ["X-Kong-LLM-Model", "X-Cache-Status", "X-Trace-Id", "X-AI-RateLimit-Reset"],
+      flatten([for i in range(1, length(var.tiers) + 2) : [
+        "X-AI-RateLimit-Limit-minute-policy-${i}", "X-AI-RateLimit-Remaining-minute-policy-${i}",
+      ]]),
+    )
+    max_age = 600
+  })
+  labels = local.labels
+}
