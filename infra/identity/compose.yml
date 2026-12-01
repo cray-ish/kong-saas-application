@@ -25,6 +25,7 @@ services:
     volumes:
       - keycloak-data:/opt/keycloak/data
       - ../secrets/realm-tripnest.json:/opt/keycloak/data/import/realm-tripnest.json:ro
+      - ./keycloak/themes:/opt/keycloak/themes:ro # TripNest login theme (start-dev doesn't cache it: edit + refresh)
     ports: ["127.0.0.1:8180:8080"]
     healthcheck:
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /auth/health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q UP <&3"]

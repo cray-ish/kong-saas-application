@@ -2,6 +2,7 @@
   "_comment": "TripNest realm. Rendered by infra/scripts/demo_secrets.py into infra/secrets/realm-tripnest.json: every dollar-brace placeholder comes from infra/secrets/demo.env. Kong reads: groups (flat names) for ACL + plans, traveler_id (travelers only) for X-User-Id, azp for X-Client-Id.",
   "realm": "tripnest",
   "displayName": "TripNest",
+  "loginTheme": "tripnest",
   "enabled": true,
   "sslRequired": "none",
   "registrationAllowed": false,
