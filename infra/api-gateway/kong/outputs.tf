@@ -27,7 +27,7 @@ output "plugins_enabled" {
     local.on.traffic ? ["bot-detection", "rate-limiting-advanced", "proxy-cache-advanced", "canary"] : [],
     local.on.identity ? ["request-transformer", "openid-connect", "acl", "oas-validation"] : [],
     local.on.billing ? ["metering-and-billing"] : [],
-    local.on.billing && var.entitlements.enabled ? ["entitlement-enforcement"] : [],
+    local.on.billing && local.billing.entitlements.enabled ? ["entitlement-enforcement"] : [],
   ))))
 }
 

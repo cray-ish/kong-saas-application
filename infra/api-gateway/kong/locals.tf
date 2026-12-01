@@ -39,7 +39,6 @@ locals {
   oidc_discovery         = "${local.issuer_internal}/.well-known/openid-configuration"
   identity_header_names  = ["X-User-Id", "X-User-Email", "X-Client-Id", "X-Groups"]
   identity_header_claims = [var.identity_claims.user_id, var.identity_claims.email, var.identity_claims.client_id, var.identity_claims.groups]
-  partner_groups         = ["partner-free", "partner-premium"]
   https                  = startswith(var.public_url, "https://")
 
   # ---- Redis (data stack): shared rate-limit counters ----

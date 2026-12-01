@@ -14,6 +14,10 @@ agent app ─────────────►   /ai/models  /ai/chat/comp
 MCP client ────────────►   /ai/v1/…    /mcp ──tools──► API gateway (:8000) ──► flights, hotels, bookings
 ```
 
+**What** it does (models, prices, plans and budgets, guardrails, agents, billing) is set in
+[`infra/tripnest.yaml`](../../tripnest.yaml); `config.tf` reads and checks it, the act files turn it into Konnect
+entities. This folder is the **how**.
+
 The data plane is `kong/kong-ai-gateway:2.3.3` (`make ai-up`). It trusts Konnect with the laptop's data plane
 certificate, the same key pair as the API gateway (`make konnect-cert`). The story uses the same `act` variable as the
 API gateway, and `make act N=…` applies both. The AI Gateway exists from act 1, so its data plane can connect, and
@@ -24,7 +28,7 @@ gets its configuration from act 4.
 | Act | File | AI Gateway entities and policies |
 |---|---|---|
 | 1–3 | `konnect.tf` | the AI Gateway (hybrid), the data plane certificate, the env vault, global `prometheus` (AI metrics), `opentelemetry`, `cors` (the web app's origins) |
-| 4 We added AI | `act4-nest.tf` | a model provider per entry of `var.llms` (key from the vault); the Keycloak `openid-connect` auth strategy (`groups` claim → plan consumer groups, client ID → `X-Client-Id`); one model per choice in Nest's menu on `POST /ai/chat/completions`, picked by the body's `model`: `auto` (every model, cheapest first: priority balancer, weight from price), `deepseek`, `qwen`, `openai`; `GET /ai/models` (HTTP agent + `request-termination`); `ai-prompt-decorator` |
+| 4 We added AI | `act4-nest.tf` | a model provider per model in `infra/tripnest.yaml` (key from the vault); the Keycloak `openid-connect` auth strategy (`groups` claim → plan consumer groups, client ID → `X-Client-Id`); one model per choice in Nest's menu on `POST /ai/chat/completions`, picked by the body's `model`: `auto` (every model, cheapest first: priority balancer, weight from price), `deepseek`, `qwen`, `openai`; `GET /ai/models` (HTTP agent + `request-termination`); `ai-prompt-decorator` |
 | 5 AI goes wrong | `act5-governance.tf` | `ai-prompt-guard`, `ai-semantic-prompt-guard`, `ai-sanitizer` (+ a passport pattern), `ai-rate-limiting-advanced` (a budget per plan, attached to each plan's consumer group, and a fallback on the models), `ai-semantic-cache`, failover on the models' balancer (retries, circuit breaker) |
 | 6 Getting paid | `act6-billing.tf` | `metering-and-billing` on Nest's models, run only for partner plans (CEL `condition`), customer = `X-Client-Id` |
 | 7 Agents | `act7-agents.tf` | `tripnest-assistant` model on `/ai/v1` (key-auth strategy, the agent's API-key consumer in `partner-premium`, its own metering policy), `GET /ai/v1/models`; MCP server (conversion listener) on `/mcp`: 9 tools from the OpenAPI operations, called through the API gateway with the caller's token, Keycloak OAuth with protected resource metadata, tools for `partner-premium` only, a rate limit on `tools/call` |
@@ -39,7 +43,6 @@ ever flips `enabled`.
 make act N=4                                      # Nest's model menu (needs the LLM keys in infra/.env)
 make ai-up                                        # start the data plane and the PII service
 make act N=5 AI_ARGS="-var simulate_outage=deepseek"   # outage drill: Auto's first choice is down → the next cheapest answers
-make act N=5 AI_ARGS="-var semantic=false"        # act 5 without the embedding-based guard and cache (no OpenAI key yet)
 make act N=7                                      # needs TF_VAR_mcp_client_api_key: the agent app's API key
 make ai-down ai-up                                # after changing an LLM key in infra/.env
 ```
@@ -52,7 +55,7 @@ policies active in the current act.
 - **LLM keys** in `infra/.env`, passed to the data plane and read through the vault: `TRIPNEST_DEEPSEEK_AUTH_HEADER`,
   `TRIPNEST_DASHSCOPE_AUTH_HEADER` (Qwen), `TRIPNEST_OPENAI_AUTH_HEADER`, each the full `Bearer …` value. The OpenAI key
   also drives the embeddings for the semantic guard and cache (act 5). Without it they fail closed (every request
-  gets a 500), so rehearse with `-var semantic=false`. From act 6: `TRIPNEST_KONNECT_METERING_TOKEN`.
+  gets a 500), so rehearse with `semantic.enabled: false` in `infra/tripnest.yaml`. From act 6: `TRIPNEST_KONNECT_METERING_TOKEN`.
 - **Redis Stack** (data stack) for token budgets and the vector store; the **PII service** (this stack) for
   `ai-sanitizer`; **Keycloak** at `keycloak:8080/auth` for token validation; the **API gateway** at `kong:8000` for
   MCP tool calls.

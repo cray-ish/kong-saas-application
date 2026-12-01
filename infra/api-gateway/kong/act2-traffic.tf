@@ -19,7 +19,7 @@ resource "konnect_gateway_plugin_bot_detection" "search" {
 
   control_plane_id = local.cp_id
   service          = { id = each.value }
-  config           = { deny = var.bot_deny_patterns }
+  config           = { deny = local.api.blocked_user_agents }
   tags             = local.tags
 }
 
@@ -30,7 +30,7 @@ resource "konnect_gateway_plugin_rate_limiting_advanced" "search_anonymous" {
   control_plane_id = local.cp_id
   service          = { id = each.value }
   config = {
-    limit               = [var.anonymous_requests_per_minute]
+    limit               = [local.api.anonymous_requests_per_minute]
     window_size         = [60]
     window_type         = "sliding"
     identifier          = "ip"
@@ -39,7 +39,7 @@ resource "konnect_gateway_plugin_rate_limiting_advanced" "search_anonymous" {
     sync_rate           = 0
     redis               = local.redis
     hide_client_headers = false
-    error_message       = "Slow down: anonymous search is limited to ${var.anonymous_requests_per_minute} requests per minute. Sign in or get a partner plan for more."
+    error_message       = "Slow down: anonymous search is limited to ${local.api.anonymous_requests_per_minute} requests per minute. Sign in or get a partner plan for more."
   }
   tags = local.tags
 }
@@ -52,7 +52,7 @@ resource "konnect_gateway_plugin_proxy_cache_advanced" "flights" {
   service          = { id = konnect_gateway_service.flights.id }
   config = {
     strategy       = "memory"
-    cache_ttl      = 60
+    cache_ttl      = local.api.search_cache_ttl_seconds
     request_method = ["GET", "HEAD"]
     response_code  = [200]
     content_type   = ["application/json"]
@@ -109,7 +109,7 @@ resource "konnect_gateway_plugin_canary" "flights_v2" {
   service          = { id = konnect_gateway_service.flights.id }
   config = {
     upstream_host     = konnect_gateway_upstream.flights_v2[0].name
-    percentage        = var.canary_percentage
+    percentage        = local.api.canary_percentage
     hash              = "none" # every request rolls the dice, so the split is visible in a quick loop
     upstream_fallback = true
   }

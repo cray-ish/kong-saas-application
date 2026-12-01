@@ -149,36 +149,6 @@ variable "developers_client_id" {
 # Plans and limits
 # ---------------------------------------------------------------------------------------
 
-variable "tiers" {
-  description = "Plans, keyed by the Keycloak group name. Each becomes a Kong consumer group. (AI token budgets: AI Gateway.)"
-  type = map(object({
-    requests_per_minute = number # flights + hotels search
-  }))
-  default = {
-    travelers         = { requests_per_minute = 60 }
-    "partner-free"    = { requests_per_minute = 30 }
-    "partner-premium" = { requests_per_minute = 300 }
-  }
-}
-
-variable "anonymous_requests_per_minute" {
-  description = "Search limit per client IP for callers without a token (act 2 onward)."
-  type        = number
-  default     = 20
-}
-
-variable "canary_percentage" {
-  description = "Share of flight traffic sent to flights-svc v2 (act 2)."
-  type        = number
-  default     = 10
-}
-
-variable "bot_deny_patterns" {
-  description = "User-Agent regexes blocked on the search APIs, on top of Kong's built-in bot list."
-  type        = list(string)
-  default     = ["(?i)pricegrabber", "(?i)scrapy", "(?i)headlesschrome"]
-}
-
 # ---------------------------------------------------------------------------------------
 # AI Gateway
 # ---------------------------------------------------------------------------------------
@@ -186,33 +156,6 @@ variable "bot_deny_patterns" {
 # ---------------------------------------------------------------------------------------
 # Getting paid (act 6): Konnect Metering & Billing
 # ---------------------------------------------------------------------------------------
-
-variable "metering" {
-  description = <<-EOT
-    Where Kong sends usage events (CloudEvents). The Konnect API token comes from the vault
-    (TRIPNEST_KONNECT_METERING_TOKEN), never from Terraform. Pick the ingest URL of your Konnect region.
-  EOT
-  type = object({
-    ingest_endpoint = string
-  })
-  default = {
-    ingest_endpoint = "https://us.api.konghq.com/v3/openmeter/events"
-  }
-}
-
-variable "entitlements" {
-  description = <<-EOT
-    Optional (needs Kong Gateway 3.16+, which the data plane runs): Kong asks Konnect whether the caller's plan still allows the feature and blocks
-    with 429 (usage limit) or 402 (no credit). Off by default; set enabled, the entitlement endpoint and the feature key
-    from your Konnect Metering & Billing setup to turn it on.
-  EOT
-  type = object({
-    enabled  = bool
-    endpoint = optional(string)
-    feature  = optional(string, "partner-api")
-  })
-  default = { enabled = false }
-}
 
 # ---------------------------------------------------------------------------------------
 # Agents (act 7)

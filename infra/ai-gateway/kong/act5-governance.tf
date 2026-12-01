@@ -14,12 +14,12 @@
 locals {
   embeddings = {
     auth  = { header_name = "Authorization", header_value = local.secret.embeddings_auth_header }
-    model = { provider = "openai", name = var.embeddings_model.name }
+    model = { provider = "openai", name = local.ai.semantic.embeddings_model }
   }
   vectordb = {
     strategy        = "redis"
     distance_metric = "cosine"
-    dimensions      = var.embeddings_model.dimensions
+    dimensions      = local.ai.semantic.dimensions
     redis           = local.redis
   }
 }
@@ -34,7 +34,7 @@ resource "konnect_ai_gateway_policy" "prompt_guard" {
   display_name = "Jailbreak patterns"
   type         = "ai-prompt-guard"
   config = jsonencode({
-    deny_patterns                  = var.prompt_deny_patterns
+    deny_patterns                  = local.ai.guardrails.blocked_patterns
     allow_all_conversation_history = false
     match_all_roles                = false
   })
@@ -54,7 +54,7 @@ resource "konnect_ai_gateway_policy" "semantic_prompt_guard" {
     embeddings = local.embeddings
     vectordb   = local.vectordb
     rules = {
-      deny_prompts                   = var.semantic_deny_prompts
+      deny_prompts                   = local.ai.guardrails.blocked_topics
       match_all_conversation_history = false
     }
   })
@@ -74,13 +74,13 @@ resource "konnect_ai_gateway_policy" "sanitizer" {
     host      = var.pii_service.host
     port      = var.pii_service.port
     scheme    = "http"
-    anonymize = concat(var.pii_types, ["custom"])
+    anonymize = concat(local.ai.guardrails.pii.types, ["custom"])
     # The PII service's built-in detectors miss passport numbers like X1234567 (verified live), so TripNest's own
     # pattern catches them: one or two letters followed by 6-8 digits.
-    custom_patterns              = [{ name = "passport", regex = "\\b[A-Z]{1,2}[0-9]{6,8}\\b", score = 0.9 }]
+    custom_patterns              = local.ai.guardrails.pii.custom_patterns
     sanitization_mode            = "INPUT"
     redact_type                  = "placeholder"
-    recover_redacted             = var.recover_redacted
+    recover_redacted             = local.ai.guardrails.pii.restore_in_answers
     stop_on_error                = true # fail closed: no sanitizer, no LLM call
     skip_logging_sanitized_items = true
   })
@@ -94,8 +94,8 @@ resource "konnect_ai_gateway_policy" "sanitizer" {
 locals {
   token_budget_config = {
     for name, limit in merge(
-      { for tier, plan in var.tiers : tier => plan.tokens_per_minute },
-      { fallback = var.fallback_tokens_per_minute },
+      { for tier, plan in local.plans : tier => plan.ai_tokens_per_minute },
+      { fallback = local.ai.fallback_tokens_per_minute },
       ) : name => {
       strategy             = "redis"
       sync_rate            = 0
@@ -114,12 +114,12 @@ locals {
 }
 
 resource "konnect_ai_gateway_policy" "plan_budget" {
-  for_each = local.on.ai ? var.tiers : {}
+  for_each = local.on.ai ? local.plans : {}
 
   gateway_id   = local.gw
   enabled      = local.on.governance
   name         = "token-budget-${each.key}"
-  display_name = "AI token budget: ${each.key} (${each.value.tokens_per_minute}/min)"
+  display_name = "AI token budget: ${each.key} (${each.value.ai_tokens_per_minute}/min)"
   type         = "ai-rate-limiting-advanced"
   config       = jsonencode(local.token_budget_config[each.key])
   labels       = local.labels
@@ -131,7 +131,7 @@ resource "konnect_ai_gateway_policy" "token_budget" {
   gateway_id   = local.gw
   enabled      = local.on.governance
   name         = "token-budget"
-  display_name = "AI token budget: callers in no plan (${var.fallback_tokens_per_minute}/min)"
+  display_name = "AI token budget: callers in no plan (${local.ai.fallback_tokens_per_minute}/min)"
   type         = "ai-rate-limiting-advanced"
   config       = jsonencode(local.token_budget_config["fallback"])
   labels       = local.labels
@@ -150,7 +150,7 @@ resource "konnect_ai_gateway_policy" "semantic_cache" {
   config = jsonencode({
     embeddings               = local.embeddings
     vectordb                 = local.vectordb
-    cache_ttl                = var.semantic_cache_ttl
+    cache_ttl                = local.ai.semantic.cache_ttl_seconds
     exact_caching            = true
     ignore_system_prompts    = true # the system prompt is the same for everyone
     ignore_assistant_prompts = true

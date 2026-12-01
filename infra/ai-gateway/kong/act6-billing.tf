@@ -10,12 +10,11 @@
 # =======================================================================================
 
 locals {
-  partner_plans = [for plan in keys(var.tiers) : plan if startswith(plan, "partner-")]
   # CEL over the request context: true when the caller is in one of the partner plans.
-  is_partner = "consumer_group.names != null && (${join(" || ", [for plan in local.partner_plans : "\"${plan}\" in consumer_group.names"])})"
+  is_partner = "consumer_group.names != null && (${join(" || ", [for plan in local.billing.ai_metered_plans : "\"${plan}\" in consumer_group.names"])})"
 
   metering_config = {
-    ingest_endpoint      = var.metering.ingest_endpoint
+    ingest_endpoint      = local.billing.ingest_endpoint
     api_token            = local.secret.konnect_metering_token
     meter_api_requests   = false # API calls are metered by the API gateway
     meter_ai_token_usage = true  # event type kong.llm_request (prompt and completion tokens, model, provider)

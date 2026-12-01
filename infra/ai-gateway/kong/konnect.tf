@@ -44,7 +44,7 @@ locals {
   on = {
     ai         = var.act >= 4
     governance = var.act >= 5
-    semantic   = var.act >= 5 && var.semantic # embeddings-based guard and cache (need the OpenAI key)
+    semantic   = var.act >= 5 && local.ai.semantic.enabled # embeddings-based guard and cache (need the OpenAI key)
     billing    = var.act >= 6
     agents     = var.act >= 7
   }
@@ -118,7 +118,7 @@ resource "konnect_ai_gateway_policy" "cors" {
     # The token budget headers are numbered by the budget rule that matched: one per plan, plus the fallback (act 5).
     exposed_headers = concat(
       ["X-Kong-LLM-Model", "X-Cache-Status", "X-Trace-Id", "X-AI-RateLimit-Reset"],
-      flatten([for i in range(1, length(var.tiers) + 2) : [
+      flatten([for i in range(1, length(local.plans) + 2) : [
         "X-AI-RateLimit-Limit-minute-policy-${i}", "X-AI-RateLimit-Remaining-minute-policy-${i}",
       ]]),
     )

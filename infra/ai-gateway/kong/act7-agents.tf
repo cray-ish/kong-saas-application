@@ -133,7 +133,7 @@ resource "konnect_ai_gateway_mcp_server" "tripnest" {
     access = {
       consumer = {
         auth_strategies   = [konnect_ai_gateway_auth_strategy.keycloak[0].openid_connect.name]
-        default_tool_acls = { allow = ["partner-premium"] } # only Premium partners' agents may use the tools
+        default_tool_acls = { allow = local.ai.agents.mcp.tools_for } # only these plans' agents may use the tools
         # OAuth 2.0 Protected Resource Metadata: MCP clients discover Keycloak from here.
         metadata = {
           resource              = "${var.public_ai_url}/mcp"
@@ -144,7 +144,7 @@ resource "konnect_ai_gateway_mcp_server" "tripnest" {
       }
     }
     rate_limiting = {
-      limits = [{ method = "tools/call", limit = var.mcp_requests_per_minute, window_size = 60 }]
+      limits = [{ method = "tools/call", limit = local.ai.agents.mcp.tool_calls_per_minute, window_size = 60 }]
     }
     tools = [for name, t in local.mcp_tools : {
       name        = name
@@ -195,10 +195,10 @@ resource "konnect_ai_gateway_consumer" "agent" {
   count = local.on.agents ? 1 : 0
 
   gateway_id   = local.gw
-  name         = var.agent_client_id
-  display_name = "Agent app: ${var.agent_client_id}"
+  name         = local.ai.agents.client_id
+  display_name = "Agent app: ${local.ai.agents.client_id}"
   type         = "api-key"
-  custom_id    = var.agent_client_id
+  custom_id    = local.ai.agents.client_id
 }
 
 # On the agent's model: billed by its consumer's custom_id, which Kong passes on as X-Consumer-Custom-ID after key-auth
@@ -237,7 +237,7 @@ resource "konnect_ai_gateway_consumer_group_member" "agent" {
   count = local.on.agents ? 1 : 0
 
   gateway_id        = local.gw
-  consumer_group_id = konnect_ai_gateway_consumer_group.tier["partner-premium"].id
+  consumer_group_id = konnect_ai_gateway_consumer_group.tier[local.ai.agents.plan].id
   consumer_id       = konnect_ai_gateway_consumer.agent[0].id
 }
 
@@ -246,11 +246,11 @@ resource "konnect_ai_gateway_model" "assistant" {
 
   gateway_id = local.gw
   model = {
-    name         = var.assistant_model_alias
+    name         = local.ai.agents.model_name
     display_name = "Agent assistant (every model, cheapest first)"
     access       = { auth_strategies = [konnect_ai_gateway_auth_strategy.agent_key[0].key_auth.name] }
     config = {
-      route    = { paths = ["/ai/v1"], model = { body_param = "model", values = [var.assistant_model_alias] } }
+      route    = { paths = ["/ai/v1"], model = { body_param = "model", values = [local.ai.agents.model_name] } }
       balancer = { priority = local.balancer }
       model    = { name_header = true }
     }
@@ -275,7 +275,7 @@ resource "konnect_ai_gateway_policy" "agent_models" {
     content_type = "application/json"
     body = jsonencode({
       object = "list"
-      data   = [{ id = var.assistant_model_alias, object = "model", created = 1767225600, owned_by = "tripnest" }]
+      data   = [{ id = local.ai.agents.model_name, object = "model", created = 1767225600, owned_by = "tripnest" }]
     })
   })
   labels = local.labels

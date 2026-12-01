@@ -19,7 +19,7 @@ resource "konnect_gateway_plugin_metering_and_billing" "usage" {
 
   control_plane_id = local.cp_id
   config = {
-    ingest_endpoint      = var.metering.ingest_endpoint
+    ingest_endpoint      = local.billing.ingest_endpoint
     api_token            = local.secret.konnect_metering_token
     meter_api_requests   = true  # event type kong.api_request
     meter_ai_token_usage = false # no LLM traffic here: the AI Gateway meters tokens
@@ -33,13 +33,13 @@ resource "konnect_gateway_plugin_metering_and_billing" "usage" {
 
 # ---- Optional (Kong 3.16+): let the billing plan enforce access -----------------------
 resource "konnect_gateway_plugin_entitlement_enforcement" "plan" {
-  count = local.on.billing && var.entitlements.enabled ? 1 : 0
+  count = local.on.billing && local.billing.entitlements.enabled ? 1 : 0
 
   control_plane_id = local.cp_id
   config = {
-    entitlement_access_endpoint = coalesce(var.entitlements.endpoint, "unset")
+    entitlement_access_endpoint = coalesce(local.billing.entitlements.endpoint, "unset")
     api_token                   = local.secret.konnect_metering_token
-    feature                     = { key = var.entitlements.feature }
+    feature                     = { key = local.billing.entitlements.feature }
     customer = {
       look_up_value_in = "header"
       field            = "X-Client-Id"
@@ -56,7 +56,7 @@ resource "konnect_gateway_plugin_entitlement_enforcement" "plan" {
 
   lifecycle {
     precondition {
-      condition     = var.entitlements.endpoint != null
+      condition     = local.billing.entitlements.endpoint != null
       error_message = "Set entitlements.endpoint (from Konnect Metering & Billing) when entitlements.enabled is true."
     }
   }

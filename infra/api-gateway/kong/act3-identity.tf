@@ -9,7 +9,7 @@
 
 # ---- Plans -----------------------------------------------------------------------------
 resource "konnect_gateway_consumer_group" "tier" {
-  for_each = local.on.identity ? var.tiers : {}
+  for_each = local.on.identity ? local.plans : {}
 
   control_plane_id = local.cp_id
   name             = each.key
@@ -89,7 +89,7 @@ resource "konnect_gateway_plugin_acl" "bookings" {
   control_plane_id = local.cp_id
   service          = { id = konnect_gateway_service.bookings.id }
   config = {
-    allow                           = ["travelers", "partner-premium"]
+    allow                           = local.api.access.bookings_api
     always_use_authenticated_groups = true
     hide_groups_header              = true
   }
@@ -99,7 +99,7 @@ resource "konnect_gateway_plugin_acl" "bookings" {
 # ---- Plan limits on search (override the anonymous per-IP limit) ----------------------
 resource "konnect_gateway_plugin_rate_limiting_advanced" "search_tier" {
   for_each = local.on.identity ? {
-    for pair in setproduct(keys(local.search_services), keys(var.tiers)) : "${pair[0]}/${pair[1]}" => {
+    for pair in setproduct(keys(local.search_services), keys(local.plans)) : "${pair[0]}/${pair[1]}" => {
       service = local.search_services[pair[0]]
       tier    = pair[1]
     }
@@ -109,7 +109,7 @@ resource "konnect_gateway_plugin_rate_limiting_advanced" "search_tier" {
   service          = { id = each.value.service }
   consumer_group   = { id = konnect_gateway_consumer_group.tier[each.value.tier].id }
   config = {
-    limit               = [var.tiers[each.value.tier].requests_per_minute]
+    limit               = [local.plans[each.value.tier].requests_per_minute]
     window_size         = [60]
     window_type         = "sliding"
     identifier          = "ip"
@@ -118,7 +118,7 @@ resource "konnect_gateway_plugin_rate_limiting_advanced" "search_tier" {
     sync_rate           = 0
     redis               = local.redis
     hide_client_headers = false
-    error_message       = "Your ${each.value.tier} plan allows ${var.tiers[each.value.tier].requests_per_minute} searches per minute."
+    error_message       = "Your ${each.value.tier} plan allows ${local.plans[each.value.tier].requests_per_minute} searches per minute."
   }
   tags = local.tags
 }
@@ -161,17 +161,17 @@ locals {
   developer_routes = local.on.identity ? {
     portal = {
       paths   = ["/developers"]
-      allow   = concat(local.partner_groups, ["admins"])
+      allow   = local.api.access.api_docs
       methods = ["GET", "POST"] # POST: logout + OIDC form_post callback
     }
     "specs-partner" = {
       paths   = ["/developers/specs/flights.json", "/developers/specs/hotels.json"]
-      allow   = concat(local.partner_groups, ["admins"])
+      allow   = local.api.access.api_docs
       methods = ["GET"]
     }
     "specs-premium" = {
       paths   = ["/developers/specs/bookings.json"]
-      allow   = ["partner-premium", "admins"]
+      allow   = local.api.access.bookings_api_docs
       methods = ["GET"]
     }
   } : {}

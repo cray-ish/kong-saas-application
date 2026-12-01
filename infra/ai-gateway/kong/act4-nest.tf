@@ -2,28 +2,28 @@
 # Act 4: We added AI
 # Product: "Travelers want an assistant, and they want to choose the model, like in ChatGPT."
 # Nest, the chat page, calls the AI Gateway (POST /ai/chat/completions, OpenAI format) and names a model: "auto" or
-# one of var.llms. Each name is a model entity here; Kong holds the provider keys, sends Auto to the cheapest model
+# one of the models in infra/tripnest.yaml. Each name is a model entity here; Kong holds the provider keys, sends Auto to the cheapest model
 # and adds the system prompt. The app has no keys and no provider SDKs, and adding a model is a Terraform change.
 # =======================================================================================
 
 locals {
   auto_model = "auto"
   # The cheaper the model, the higher its weight: the priority balancer tries the highest weight first.
-  llm_weight   = { for name, llm in var.llms : name => max(1, floor(1000 / (llm.input_cost + llm.output_cost))) }
+  llm_weight   = { for name, llm in local.models : name => max(1, floor(1000 / (llm.input_cost + llm.output_cost))) }
   llm_by_price = [for pair in sort([for name, w in local.llm_weight : format("%06d %s", 1000000 - w, name)]) : split(" ", pair)[1]]
 
   # One target per model, as a model entity lists it (the provider-specific block is built in the resource).
   llm_target = {
-    for name, llm in var.llms : name => {
+    for name, llm in local.models : name => {
       name     = llm.model
-      provider = name # the model provider entity below, one per entry of var.llms
+      provider = name # the model provider entity below, one per model in tripnest.yaml
       kind     = llm.provider
       weight   = local.llm_weight[name]
       settings = {
         input_cost  = llm.input_cost
         output_cost = llm.output_cost
-        max_tokens  = 1024
-        temperature = 0.2
+        max_tokens  = local.ai.generation.max_tokens
+        temperature = local.ai.generation.temperature
         # Act 5 outage drill: a closed port refuses the connection, like a provider that is down, and Auto fails over to
         # the next cheapest model. (An unresolvable host would not do: a DNS failure stops the request before failover.)
         upstream_url = var.simulate_outage == name ? "http://127.0.0.1:9/v1/chat/completions" : null
@@ -34,9 +34,9 @@ locals {
   # Act 4: Auto goes to the cheapest model, and that's it. Act 5: retry on the next cheapest when a provider errors,
   # times out or is overloaded, and stop sending traffic to one that keeps failing (circuit breaker).
   balancer = local.on.governance ? {
-    retries           = 2
-    max_fails         = 2
-    fail_timeout      = 30000
+    retries           = local.ai.failover.retries
+    max_fails         = local.ai.failover.max_fails
+    fail_timeout      = local.ai.failover.fail_timeout_ms
     failover_criteria = ["error", "timeout", "invalid_header", "http_429", "http_500", "http_502", "http_503", "http_504", "non_idempotent"]
     } : {
     retries           = 0
@@ -45,10 +45,10 @@ locals {
     failover_criteria = ["error", "timeout"]
   }
 
-  # Nest's models: "auto" (every model, cheapest first) and one per entry of var.llms (exactly that model).
+  # Nest's models: "auto" (every model, cheapest first) and one per model in tripnest.yaml (exactly that model).
   nest_models = merge(
     { (local.auto_model) = { label = "Auto", targets = [for n in local.llm_by_price : local.llm_target[n]] } },
-    { for n in local.llm_by_price : n => { label = var.llms[n].label, targets = [local.llm_target[n]] } },
+    { for n in local.llm_by_price : n => { label = local.models[n].label, targets = [local.llm_target[n]] } },
   )
 
   # What the model picker lists (GET /ai/models): Auto, then the models cheapest first.
@@ -56,31 +56,31 @@ locals {
     [{ id = local.auto_model, label = "Auto", description = "The cheapest available model, chosen by Kong" }],
     [for n in local.llm_by_price : {
       id          = n
-      label       = var.llms[n].label
-      description = format("%s · $%.2f in / $%.2f out per 1M tokens", var.llms[n].model, var.llms[n].input_cost, var.llms[n].output_cost)
+      label       = local.models[n].label
+      description = format("%s · $%.2f in / $%.2f out per 1M tokens", local.models[n].model, local.models[n].input_cost, local.models[n].output_cost)
     }],
   )
 }
 
 # ---- The providers: one per model, each with its key from the vault -------------------
 resource "konnect_ai_gateway_model_provider" "llm" {
-  for_each = local.on.ai ? var.llms : {}
+  for_each = local.on.ai ? local.models : {}
 
   gateway_id = local.gw
   openai = each.value.provider != "openai" ? null : {
     name         = each.key
     display_name = each.value.label
-    config       = { auth = { headers = [{ name = "Authorization", value = "{vault://${local.vault}/${each.value.auth_secret}}" }] } }
+    config       = { auth = { headers = [{ name = "Authorization", value = "{vault://${local.vault}/${each.value.key}}" }] } }
   }
   deepseek = each.value.provider != "deepseek" ? null : {
     name         = each.key
     display_name = each.value.label
-    config       = { auth = { headers = [{ name = "Authorization", value = "{vault://${local.vault}/${each.value.auth_secret}}" }] } }
+    config       = { auth = { headers = [{ name = "Authorization", value = "{vault://${local.vault}/${each.value.key}}" }] } }
   }
   dashscope = each.value.provider != "dashscope" ? null : {
     name         = each.key
     display_name = each.value.label
-    config       = { auth = { headers = [{ name = "Authorization", value = "{vault://${local.vault}/${each.value.auth_secret}}" }] } }
+    config       = { auth = { headers = [{ name = "Authorization", value = "{vault://${local.vault}/${each.value.key}}" }] } }
   }
 
   depends_on = [konnect_ai_gateway_vault.env]
@@ -114,7 +114,7 @@ resource "konnect_ai_gateway_auth_strategy" "keycloak" {
 }
 
 resource "konnect_ai_gateway_consumer_group" "tier" {
-  for_each = local.on.ai ? var.tiers : {}
+  for_each = local.on.ai ? local.plans : {}
 
   gateway_id   = local.gw
   name         = each.key
@@ -183,7 +183,7 @@ resource "konnect_ai_gateway_policy" "system_prompt" {
   display_name = "Nest's instructions"
   type         = "ai-prompt-decorator"
   config = jsonencode({
-    prompts = { prepend = [{ role = "system", content = trimspace(var.assistant_system_prompt) }] }
+    prompts = { prepend = [{ role = "system", content = trimspace(local.ai.system_prompt) }] }
   })
   labels = local.labels
 }
