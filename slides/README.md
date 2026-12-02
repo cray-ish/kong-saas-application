@@ -1,6 +1,6 @@
 # Slides
 
-The TripNest × Kong deck: 20 hand-drawn slides, one Excalidraw frame each. Every act has a card (the stakeholder's
+The TripNest × Kong deck: 22 hand-drawn slides, one Excalidraw frame each. Every act has a card (the stakeholder's
 problem) followed by an animated "In motion" scene: requests flow as dots, the problem plays out, and one click later
 Kong steps in and fixes it.
 
