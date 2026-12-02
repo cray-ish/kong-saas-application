@@ -26,6 +26,8 @@ GENERATED = {
     # who uses it: Keycloak admin console (admin / this) and Grafana admin (admin / this)
     "KC_BOOTSTRAP_ADMIN_PASSWORD": lambda: secrets.token_urlsafe(18),
     "GF_SECURITY_ADMIN_PASSWORD": lambda: secrets.token_urlsafe(18),
+    # pgAdmin (admin@tripnest.dev / this)
+    "PGADMIN_DEFAULT_PASSWORD": lambda: secrets.token_urlsafe(18),
     # alice, ben, mallory, dev-globetrotter, dev-skyhigh all sign in with this one demo password
     "DEMO_USER_PASSWORD": lambda: "trip-" + secrets.token_urlsafe(9),
     # Keycloak clients; Kong also reads the first two (env vault)

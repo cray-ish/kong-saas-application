@@ -35,6 +35,7 @@ passwords: ## Show the demo logins (from infra/secrets/demo.env)
 	@echo "Demo users (alice, ben, mallory, dev-globetrotter, dev-skyhigh): $$(sed -n 's/^DEMO_USER_PASSWORD=//p' infra/secrets/demo.env)"
 	@echo "Keycloak admin (http://localhost:8180/auth/admin): admin / $$(sed -n 's/^KC_BOOTSTRAP_ADMIN_PASSWORD=//p' infra/secrets/demo.env)"
 	@echo "Grafana admin (http://localhost:3000): admin / $$(sed -n 's/^GF_SECURITY_ADMIN_PASSWORD=//p' infra/secrets/demo.env)"
+	@echo "pgAdmin (http://localhost:5050): admin@tripnest.dev / $$(sed -n 's/^PGADMIN_DEFAULT_PASSWORD=//p' infra/secrets/demo.env)"
 
 # --- Local stacks (infra/<stack>/compose.yml) ----------------------------------------------
 
@@ -45,7 +46,7 @@ up: up-data up-apps up-identity up-observability ## Start data, apps, identity a
 	@echo "\nTripNest is starting → $(BASE_URL)  ·  Grafana http://localhost:3000  ·  Jaeger http://localhost:16686"
 	@echo "The gateways are separate: make act N=1 && make kong-up ai-up   (make ps to watch health)"
 
-up-data: network ## Start PostgreSQL and Redis and wait until they are healthy
+up-data: secrets network ## Start PostgreSQL, Redis, pgAdmin and Redis Insight and wait until they are ready
 	$(call compose,data) up -d --wait
 
 up-apps: up-data ## Build and start the flights, hotels and bookings services and the web front end

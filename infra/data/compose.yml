@@ -1,5 +1,5 @@
 # TripNest stack: data. PostgreSQL with one database + user per service (created by postgres/init on first start),
-# and Redis for both gateways.
+# and Redis for both gateways. pgAdmin and Redis Insight show what's in them.
 #
 #   make up-data      start it (and wait until it is healthy)      make down-data    stop it (keeps data)
 #
@@ -39,9 +39,42 @@ services:
       timeout: 3s
       retries: 10
 
+  pgadmin: # browse the databases: http://localhost:5050 (login: make passwords; the server is already registered)
+    image: dpage/pgadmin4:9.19
+    restart: unless-stopped
+    env_file: [../secrets/demo.env] # PGADMIN_DEFAULT_PASSWORD
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@tripnest.dev
+      PGADMIN_DISABLE_POSTFIX: "true"
+      PGADMIN_CONFIG_UPGRADE_CHECK_ENABLED: "False"
+      PGPASS_FILE: /pgadmin4/pgpass # copied into the user's storage, so connecting asks for no password
+    configs: [{ source: pgpass, target: /pgadmin4/pgpass }]
+    volumes:
+      - ./pgadmin/servers.json:/pgadmin4/servers.json:ro # read on the first start only
+      - pgadmin-data:/var/lib/pgadmin
+    ports: ["127.0.0.1:5050:80"]
+    depends_on: [app-db]
+
+  redisinsight: # browse Redis: http://localhost:5540 (no login; the database is already registered)
+    image: redis/redisinsight:3.10.2
+    restart: unless-stopped
+    environment:
+      RI_REDIS_HOST: redis
+      RI_REDIS_PORT: "6379"
+      RI_REDIS_ALIAS: TripNest Redis
+    volumes: ["redisinsight-data:/data"]
+    ports: ["127.0.0.1:5540:5540"]
+    depends_on: [redis]
+
+configs:
+  pgpass:
+    content: "app-db:5432:*:postgres:${POSTGRES_PASSWORD:-postgres-local}"
+
 volumes:
   app-db-data:
     name: tripnest_app-db-data # the name from the single-file stack, so existing data carries over
+  pgadmin-data:
+  redisinsight-data:
 
 networks:
   default:

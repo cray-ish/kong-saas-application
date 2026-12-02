@@ -1,0 +1,13 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "TripNest Postgres",
+      "Group": "TripNest",
+      "Host": "app-db",
+      "Port": 5432,
+      "MaintenanceDB": "postgres",
+      "Username": "postgres",
+      "ConnectionParameters": { "sslmode": "prefer", "passfile": "/.pgpass" }
+    }
+  }
+}

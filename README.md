@@ -19,7 +19,7 @@ make up              # data, apps, identity and observability stacks (or one at 
 make act N=1         # configure both gateways in Konnect for act 1 (first run also creates the control planes)
 make kong-up         # start the API gateway's data plane → http://localhost:8000
 make ai-up           # start the AI Gateway's data plane → http://localhost:8010
-make passwords       # demo logins (alice, mallory, partner developers, Keycloak + Grafana admin)
+make passwords       # demo logins (alice, mallory, partner developers, Keycloak + Grafana + pgAdmin admin)
 make act N=2         # move the story on; each act waits until the gateways have the new configuration
 make reset           # wipe bookings, re-seed flights & hotels (before each rehearsal)
 make down            # stop every stack (make clean also deletes data)
@@ -41,7 +41,7 @@ reach each other by service name. Start, stop and watch them one at a time:
 
 | Stack | Compose file | Containers | Commands |
 |---|---|---|---|
-| data | `infra/data/compose.yml` | Postgres (`app-db`), Redis Stack (both gateways) | `make up-data` · `make down-data` |
+| data | `infra/data/compose.yml` | Postgres (`app-db`), Redis Stack (both gateways), pgAdmin, Redis Insight | `make up-data` · `make down-data` |
 | apps | `infra/apps/compose.yml` | flights ×2 (+ v2), hotels, bookings, their init jobs, web | `make up-apps` (starts data first) · `make down-apps` |
 | identity | `infra/identity/compose.yml` | Keycloak | `make up-identity` · `make down-identity` |
 | observability | `infra/observability/compose.yml` | OTel Collector, Jaeger, Loki, Prometheus, Grafana | `make up-observability` · `make down-observability` |
@@ -67,6 +67,8 @@ First start takes a few minutes: images download and the flights database is see
 | Prometheus | http://localhost:9090 |
 | Service API docs (direct, for development) | flights :8101/:8102 (v2 :8103) · hotels :8201 · bookings :8301 → `/docs` |
 | Postgres | `localhost:5433` (user `postgres`) |
+| pgAdmin: browse the databases | http://localhost:5050 (login: `make passwords`) |
+| Redis Insight: browse Redis | http://localhost:5540 |
 
 Demo secrets (passwords, client secrets) are generated per laptop into `infra/secrets/` (git-ignored); the repo holds
 only the Keycloak realm template (`infra/identity/keycloak/`).
