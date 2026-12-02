@@ -47,8 +47,14 @@ test("reads which model Kong used, the tokens and the remaining budget", () => {
     850,
   );
   assert.equal(reply.content, "Hello!");
-  assert.deepEqual(reply.meta, { requested: AUTO, answeredBy: "deepseek/deepseek-chat", tokens: 52, cached: false, budgetLeft: 920, elapsedMs: 850 });
+  assert.deepEqual(reply.meta, { requested: AUTO, answeredBy: "deepseek/deepseek-chat", tokens: 52, cached: false, budgetLeft: 920, elapsedMs: 850, cutOff: false });
   assert.equal(modelLabel(reply.meta.answeredBy, CATALOG), "DeepSeek V3");
+});
+
+test("spots an answer that hit the limit, even when thinking left no text", () => {
+  const reply = readReply({ choices: [{ message: { content: "" }, finish_reason: "length" }] }, [], AUTO, 10);
+  assert.equal(reply.content, "");
+  assert.equal(reply.meta.cutOff, true);
 });
 
 test("falls back to the reply body when Kong sends no model header, and spots cache hits", () => {

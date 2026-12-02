@@ -32,7 +32,7 @@ export const hotelsApi = {
 /** OpenAI-style chat completion, as returned by Kong's AI Gateway whatever the provider behind it. */
 export interface ChatCompletion {
   model?: string;
-  choices?: { message?: { content?: string } }[];
+  choices?: { message?: { content?: string }; finish_reason?: string }[];
   usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
 }
 

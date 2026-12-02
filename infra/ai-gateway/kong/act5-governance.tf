@@ -104,9 +104,14 @@ locals {
       hide_client_headers  = false # Nest shows the budget left under each reply
       error_hide_providers = true
       error_message        = "Your plan's AI token budget for this minute is used up."
-      policies = [{
+      # One budget per caller within the plan: the agent by its consumer (API key), everyone else by the token's sub.
+      # Not by IP: the plugin counts the direct connection, so everyone behind one proxy would share a budget.
+      policies = [for match in [
+        { type = "consumer", key = "id", partition_by = true },
+        { type = "header", key = "X-Caller-Id", partition_by = true },
+        ] : {
         window_type = "sliding"
-        match       = [{ type = "ip", partition_by = true }] # one budget per caller IP within the plan
+        match       = [match]
         limits      = [{ limit = limit, window_size = 60, tokens_count_strategy = "total_tokens" }]
       }]
     }

@@ -33,7 +33,7 @@ services:
       # addresses, so the providers' DNS entries must outlive a few seconds for Auto to move on to the next model.
       KONG_PROXY_LISTEN: 0.0.0.0:8000
       KONG_STATUS_LISTEN: 0.0.0.0:8100 # /metrics for Prometheus (AI metrics: tokens, cost, latency per model)
-      # The client's real IP (token budgets are per caller IP): X-Forwarded-For, trusted from private-network hops only.
+      # The client's real IP (in logs and metrics; token budgets are per signed-in caller): X-Forwarded-For, trusted from private-network hops only.
       KONG_TRUSTED_IPS: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.1
       KONG_REAL_IP_HEADER: X-Forwarded-For
       KONG_REAL_IP_RECURSIVE: "on"

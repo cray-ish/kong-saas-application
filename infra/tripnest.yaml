@@ -1,6 +1,6 @@
 # TripNest platform settings: what the two Kong gateways do.
-#
-# One file for the decisions: which models Nest offers, what each plan may use, who may call what, the guardrails,
+## One file for the decisions: which models Nest offers, what each plan may use, who may call what, the guardrails,
+
 # the AI budgets, billing. Both Terraform roots read it (infra/api-gateway/kong and infra/ai-gateway/kong), so
 # `make act N=…` applies a change on the gateway that owns it. `make kong-validate` checks it before anything reaches
 # Konnect (plan names, providers, numbers).
@@ -20,7 +20,7 @@ version: 1
 plans:
   travelers:
     requests_per_minute: 60          # flights + hotels searches (API gateway, act 3)
-    ai_tokens_per_minute: 5000       # Nest + agents, prompt + completion tokens (AI Gateway, act 5)
+    ai_tokens_per_minute: 5000       # per caller; Nest + agents, prompt + completion tokens (AI Gateway, act 5)
   partner-free:
     requests_per_minute: 30
     ai_tokens_per_minute: 1000
@@ -63,24 +63,10 @@ ai_gateway:
       input_cost: 0.30                   # DeepSeek's peak prices (off-peak is half)
       output_cost: 1.20
       key: deepseek-auth-header          # TRIPNEST_DEEPSEEK_AUTH_HEADER in infra/.env
-    qwen:
-      label: Qwen Plus
-      provider: dashscope
-      model: qwen-plus
-      input_cost: 0.40
-      output_cost: 1.20
-      key: dashscope-auth-header         # TRIPNEST_DASHSCOPE_AUTH_HEADER
-    openai:
-      label: GPT-4.1 mini
-      provider: openai
-      model: gpt-4.1-mini
-      input_cost: 0.40
-      output_cost: 1.60
-      key: openai-auth-header            # TRIPNEST_OPENAI_AUTH_HEADER
 
   # Act 4: how every model answers.
   generation:
-    max_tokens: 1024
+    max_tokens: 4096                     # thinking + answer: DeepSeek thinks first, and a lower limit can leave no answer
     temperature: 0.2
 
   # Act 4: the instructions the AI Gateway adds to every LLM call (apps never send their own).

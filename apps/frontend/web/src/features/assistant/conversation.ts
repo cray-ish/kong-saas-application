@@ -18,6 +18,7 @@ export interface ReplyMeta {
   cached: boolean; // answered from Kong's semantic cache (act 5), so no LLM was called
   budgetLeft: number | null; // tokens left in the traveler's AI budget (act 5, ai-rate-limiting-advanced)
   elapsedMs: number;
+  cutOff?: boolean; // the model hit the answer limit (max_tokens, set at the gateway)
 }
 
 export interface Turn {
@@ -62,6 +63,7 @@ export function readReply(completion: ChatCompletion, headers: HeaderSource, req
       cached: (header["x-cache-status"] ?? "").toLowerCase() === "hit",
       budgetLeft: remaining.length ? Math.min(...remaining) : null,
       elapsedMs,
+      cutOff: completion.choices?.[0]?.finish_reason === "length",
     },
   };
 }

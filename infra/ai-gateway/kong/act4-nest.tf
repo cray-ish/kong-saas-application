@@ -84,6 +84,11 @@ resource "konnect_ai_gateway_model_provider" "llm" {
   }
 
   depends_on = [konnect_ai_gateway_vault.env]
+
+  # When a model leaves tripnest.yaml, update "auto" before deleting its provider: Konnect won't delete one in use.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # ---- Who may talk to Nest: travelers signed in with Keycloak ---------------------------
@@ -107,8 +112,10 @@ resource "konnect_ai_gateway_auth_strategy" "keycloak" {
       consumer_groups_optional   = true
       authenticated_groups_claim = [var.identity_claims.groups]
       # Not consumer_claims: it can't be combined with consumer_groups_claim, and the plans need the groups.
-      upstream_headers_claims = [var.identity_claims.client_id]
-      upstream_headers_names  = ["X-Client-Id"]
+      # X-Caller-Id: the caller's opaque Keycloak ID, which the token budgets count by (act 5). Every token has a sub,
+      # so Kong always overwrites a value the client sends itself.
+      upstream_headers_claims = [var.identity_claims.client_id, var.identity_claims.caller]
+      upstream_headers_names  = ["X-Client-Id", "X-Caller-Id"]
     }
   }
 }

@@ -110,9 +110,9 @@ variable "otel_endpoint" {
 # ---------------------------------------------------------------------------------------
 
 variable "identity_claims" {
-  description = "Token claims: groups (plans → consumer groups) and the client ID (billed partners → consumers)."
-  type        = object({ groups = string, client_id = string })
-  default     = { groups = "groups", client_id = "azp" }
+  description = "Token claims: groups (plans → consumer groups), the client ID (billed partners → consumers) and the caller (own token budget)."
+  type        = object({ groups = string, client_id = string, caller = string })
+  default     = { groups = "groups", client_id = "azp", caller = "sub" }
 }
 
 # ---------------------------------------------------------------------------------------

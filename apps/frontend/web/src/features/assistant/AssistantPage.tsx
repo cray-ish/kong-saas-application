@@ -80,7 +80,16 @@ function Chat({ user }: { user: AuthUser }) {
       return readReply(data, headers, requested, performance.now() - started);
     },
     onSuccess: (reply) =>
-      setTurns((t) => [...t, { id: newId(), role: "assistant", content: reply.content || "(empty answer)", meta: reply.meta }]),
+      setTurns((t) => [
+        ...t,
+        {
+          id: newId(),
+          role: "assistant",
+          failed: !reply.content,
+          content: reply.content || "Nest couldn't finish an answer. Please try again, or ask for something shorter.",
+          meta: reply.meta,
+        },
+      ]),
     onError: (error) =>
       setTurns((t) => [
         ...t,
@@ -204,6 +213,7 @@ function ReplyFooter({ meta, models }: { meta: NonNullable<Turn["meta"]>; models
   const parts = [
     meta.cached ? "From Kong's cache" : answered && (meta.requested === AUTO ? `Auto → ${answered}` : answered),
     meta.tokens != null && `${meta.tokens.toLocaleString()} tokens`,
+    meta.cutOff && "cut off at the answer limit",
     `${(meta.elapsedMs / 1000).toFixed(1)} s`,
     meta.budgetLeft != null && `${meta.budgetLeft.toLocaleString()} tokens left this minute`,
   ].filter(Boolean);
