@@ -5,7 +5,7 @@ import { useTrip } from "../features/trip/TripContext";
 import { money } from "../lib/format";
 
 export function Layout() {
-  const { user, ready, signIn, signOut } = useAuth();
+  const { user, ready, signIn, signUp, signOut } = useAuth();
   const trip = useTrip();
   const items = (trip.flight ? 1 : 0) + (trip.stay ? 1 : 0);
 
@@ -47,9 +47,14 @@ export function Layout() {
               </div>
             ) : (
               ready && (
-                <button className="button" type="button" onClick={signIn}>
-                  Sign in
-                </button>
+                <>
+                  <button className="button" type="button" onClick={signIn}>
+                    Sign in
+                  </button>
+                  <button className="button button--primary" type="button" onClick={signUp}>
+                    Sign up
+                  </button>
+                </>
               )
             )}
           </div>

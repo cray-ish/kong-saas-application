@@ -5,7 +5,9 @@
   "loginTheme": "tripnest",
   "enabled": true,
   "sslRequired": "none",
-  "registrationAllowed": false,
+  "registrationAllowed": true,
+  "passwordPolicy": "length(8)",
+  "defaultGroups": ["/travelers"],
   "loginWithEmailAllowed": true,
   "accessTokenLifespan": 1800,
   "groups": [

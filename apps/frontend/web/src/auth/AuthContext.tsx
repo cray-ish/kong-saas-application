@@ -25,6 +25,7 @@ interface AuthContextValue {
   user: AuthUser | null;
   ready: boolean; // false until the existing session (if any) has been checked
   signIn: () => void;
+  signUp: () => void; // Keycloak's registration page; new users join the travelers group
   signOut: () => void;
 }
 
@@ -106,12 +107,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void keycloak.login({ redirectUri: window.location.href });
   }, []);
 
+  const signUp = useCallback(() => {
+    void keycloak.register({ redirectUri: window.location.href });
+  }, []);
+
   const signOut = useCallback(() => {
     queryClient.removeQueries({ queryKey: ["bookings"] });
     void keycloak.logout({ redirectUri: `${window.location.origin}/` });
   }, [queryClient]);
 
-  const value = useMemo(() => ({ user, ready, signIn, signOut }), [user, ready, signIn, signOut]);
+  const value = useMemo(() => ({ user, ready, signIn, signUp, signOut }), [user, ready, signIn, signUp, signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

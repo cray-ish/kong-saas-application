@@ -90,7 +90,8 @@ Browser ──► web (nginx :8080) ──► /api/flights, /api/airports ─►
 ### Identity
 
 Travelers sign in with **Keycloak** (realm `tripnest`, served through Kong at `/auth`; authorization code + PKCE via
-`keycloak-js`). Demo logins: `make passwords`.
+`keycloak-js`). New travelers can sign up themselves and join the `travelers` group. Demo logins: `make passwords`.
+Keycloak imports the realm template only once: on an existing volume, make later realm changes in the admin console too.
 
 The services never authenticate anyone: they trust `X-User-Id`, `X-User-Email`, `X-Client-Id` and `X-Groups` headers.
 The web app sends its access token **and** those headers, copied from the token:
