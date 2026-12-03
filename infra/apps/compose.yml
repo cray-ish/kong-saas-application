@@ -105,6 +105,8 @@ services:
       context: ../../apps/frontend/web
       args:
         VITE_AI_GATEWAY_URL: ${PUBLIC_AI_URL:-} # empty = the page's host on port 8010 (the local AI Gateway)
+        VITE_LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-} # Nest's feedback buttons (set by make); empty = no buttons
+        VITE_LANGFUSE_URL: ${PUBLIC_LANGFUSE_URL:-} # empty = the page's host on port 3300 (the local Langfuse)
     image: tripnest/web:local
     restart: unless-stopped
     ports: ["127.0.0.1:8080:8080"]

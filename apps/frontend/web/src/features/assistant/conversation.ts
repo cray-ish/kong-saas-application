@@ -19,6 +19,7 @@ export interface ReplyMeta {
   budgetLeft: number | null; // tokens left in the traveler's AI budget (act 5, ai-rate-limiting-advanced)
   elapsedMs: number;
   cutOff?: boolean; // the model hit the answer limit (max_tokens, set at the gateway)
+  traceId?: string; // Kong's trace of this request (X-Trace-Id): in Jaeger, and in Langfuse with the feedback
 }
 
 export interface Turn {
@@ -27,6 +28,12 @@ export interface Turn {
   content: string;
   meta?: ReplyMeta;
   failed?: boolean; // an error shown in the chat: never sent back to the model
+  helpful?: boolean; // the traveler's thumbs up (true) or down (false), sent to Langfuse
+}
+
+/** A new conversation's ID: Kong puts it on each question's trace, and Langfuse groups the questions by it. */
+export function newConversationId(): string {
+  return crypto.randomUUID();
 }
 
 /** The chat history as the OpenAI-style messages Kong expects. */
@@ -64,6 +71,7 @@ export function readReply(completion: ChatCompletion, headers: HeaderSource, req
       budgetLeft: remaining.length ? Math.min(...remaining) : null,
       elapsedMs,
       cutOff: completion.choices?.[0]?.finish_reason === "length",
+      traceId: header["x-trace-id"] || undefined,
     },
   };
 }

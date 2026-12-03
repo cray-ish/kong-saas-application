@@ -42,7 +42,13 @@ export interface WithHeaders<T> {
   headers: Headers;
 }
 
-async function request<T>(method: string, path: string, options: { query?: Query; body?: unknown } = {}): Promise<T> {
+interface SendOptions {
+  query?: Query;
+  body?: unknown;
+  headers?: Record<string, string>; // the caller's own, sent to any origin (which must allow them: CORS)
+}
+
+async function request<T>(method: string, path: string, options: SendOptions = {}): Promise<T> {
   return (await send<T>(method, path, options)).data;
 }
 
@@ -56,7 +62,7 @@ function headersFor(url: string, auth: Record<string, string>): Record<string, s
   return auth.Authorization ? { Authorization: auth.Authorization } : {};
 }
 
-async function send<T>(method: string, path: string, options: { query?: Query; body?: unknown } = {}): Promise<WithHeaders<T>> {
+async function send<T>(method: string, path: string, options: SendOptions = {}): Promise<WithHeaders<T>> {
   const url = withQuery(path, options.query);
   const response = await fetch(url, {
     method,
@@ -64,6 +70,7 @@ async function send<T>(method: string, path: string, options: { query?: Query; b
       Accept: "application/json",
       ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
       ...headersFor(url, await authHeaders()),
+      ...options.headers,
     },
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
@@ -94,5 +101,5 @@ function safeJson(text: string): unknown {
 export const api = {
   get: <T>(path: string, query?: Query) => request<T>("GET", path, { query }),
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, { body }),
-  postWithHeaders: <T>(path: string, body?: unknown) => send<T>("POST", path, { body }),
+  postWithHeaders: <T>(path: string, body?: unknown, headers?: Record<string, string>) => send<T>("POST", path, { body, headers }),
 };

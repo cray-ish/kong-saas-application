@@ -16,6 +16,7 @@ import logging
 import secrets
 from decimal import Decimal
 
+from opentelemetry import metrics
 from sqlalchemy.orm import Session
 from tripnest_common.errors import ConflictError, DomainError, NotFoundError
 from tripnest_common.identity import Identity
@@ -28,6 +29,25 @@ from app.repositories import BookingRepository
 from app.schemas import BookingCreate, BookingItemOut, BookingOut, FlightSelection, HotelSelection, PassengerOut
 
 logger = logging.getLogger("bookings.service")
+
+# What the business sees (Prometheus: tripnest_bookings_total, tripnest_bookings_value_total). Every attribute has a
+# handful of values: outcome, what was booked, who booked it, and for a failure the error's code, never its message.
+_meter = metrics.get_meter("tripnest.bookings")
+_bookings = _meter.create_counter(
+    "tripnest.bookings", unit="{booking}", description="Bookings by outcome: confirmed, failed or cancelled"
+)
+_booked_value = _meter.create_counter(
+    "tripnest.bookings.value", unit="{amount}", description="Value of confirmed bookings, in the booking's currency"
+)
+
+
+def _requested(data: BookingCreate) -> str:
+    """What the booking is for: flight, hotel or flight+hotel."""
+    return "+".join(kind for kind, chosen in (("flight", data.flight), ("hotel", data.hotel)) if chosen) or "nothing"
+
+
+def _booked(booking: Booking) -> str:
+    return "+".join(sorted({item.kind.lower() for item in booking.items})) or "nothing"
 
 _REFERENCE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I lookalikes
 
@@ -94,11 +114,15 @@ class BookingService:
             self.session.commit()
         except Exception as exc:
             self._fail(booking, exc)
+            reason = exc.code if isinstance(exc, DomainError) else "unexpected"
+            _bookings.add(1, {"status": "failed", "items": _requested(data), "owner_type": owner_type, "reason": reason})
             if isinstance(exc, DomainError):
                 exc.details = {**(exc.details or {}), "booking_reference": booking.reference}
             raise
 
         logger.info("Booking confirmed", extra={"fields": {"reference": booking.reference, "total": str(booking.total_amount)}})
+        _bookings.add(1, {"status": "confirmed", "items": _requested(data), "owner_type": owner_type})
+        _booked_value.add(float(booking.total_amount), {"currency": booking.currency, "owner_type": owner_type})
         return booking
 
     def cancel(self, identity: Identity, reference: str) -> Booking:
@@ -118,6 +142,7 @@ class BookingService:
         booking.status = BookingStatus.CANCELLED
         self.session.commit()
         logger.info("Booking cancelled", extra={"fields": {"reference": booking.reference}})
+        _bookings.add(1, {"status": "cancelled", "items": _booked(booking), "owner_type": booking.owner_type})
         return booking
 
     # --- Queries --------------------------------------------------------------------------

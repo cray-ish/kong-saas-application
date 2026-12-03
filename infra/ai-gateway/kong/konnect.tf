@@ -103,6 +103,33 @@ resource "konnect_ai_gateway_policy" "opentelemetry" {
   labels = local.labels
 }
 
+# Who asked, and in which conversation, on each request's trace: user.id is the caller's Keycloak ID (X-Caller-Id, set
+# by the login, so only on requests it let through), session.id is the Nest conversation (X-Conversation-Id, sent by
+# the web app). Langfuse groups LLM calls by them (Users and Sessions); Jaeger shows them on Kong's request span.
+# In the log phase on purpose: it runs for every request, including prompts a guardrail blocked before any LLM, and
+# pre-function's log runs before the opentelemetry policy's, which sends the spans.
+resource "konnect_ai_gateway_policy" "trace_caller" {
+  gateway_id   = local.gw
+  name         = "trace-caller"
+  display_name = "Caller and conversation on the trace"
+  type         = "pre-function"
+  global       = true
+  config = jsonencode({
+    log = [<<-LUA
+      local root = kong.tracing.get_root_span()
+      if not root then return end
+      local caller = kong.request.get_header("X-Caller-Id")
+      if caller and kong.client.get_credential() then root:set_attribute("user.id", caller) end
+      local conversation = kong.request.get_header("X-Conversation-Id")
+      if conversation and #conversation <= 64 and conversation:match("^[%w%-]+$") then
+        root:set_attribute("session.id", conversation)
+      end
+    LUA
+    ]
+  })
+  labels = local.labels
+}
+
 # The web app is served by the API gateway, so Nest calls the AI Gateway from another origin: allow it, and let the
 # page read what Kong says about each reply (model, cache, token budget).
 resource "konnect_ai_gateway_policy" "cors" {
@@ -114,7 +141,7 @@ resource "konnect_ai_gateway_policy" "cors" {
   config = jsonencode({
     origins = var.web_origins
     methods = ["GET", "POST", "OPTIONS"]
-    headers = ["Authorization", "Content-Type"]
+    headers = ["Authorization", "Content-Type", "X-Conversation-Id"] # X-Conversation-Id: see trace_caller above
     # The token budget headers are numbered by the budget rule that matched: one per plan, plus the fallback (act 5).
     exposed_headers = concat(
       ["X-Kong-LLM-Model", "X-Cache-Status", "X-Trace-Id", "X-AI-RateLimit-Reset"],

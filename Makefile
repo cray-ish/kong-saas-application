@@ -13,6 +13,9 @@ BASE_URL ?= http://localhost:8080
 # (infra/ai-gateway/kong: LLMs + MCP). make act applies both.
 # The Konnect token comes from infra/.env and is passed through the environment, so it never shows in command lines.
 export TF_VAR_konnect_token := $(shell sed -n 's/^KONNECT_TOKEN=//p' infra/.env 2>/dev/null | tr -d '"'"'"' ')
+# Nest's thumbs up/down go from the browser straight to Langfuse, signed with the project's public key (it can only
+# add scores; the secret key never leaves the server). The web app is built with it (make up / up-apps).
+export LANGFUSE_PUBLIC_KEY := $(shell sed -n 's/^LANGFUSE_PUBLIC_KEY=//p' infra/secrets/demo.env 2>/dev/null)
 TF_IMAGE   := hashicorp/terraform:1.17.1
 TF_RUN     := docker run --rm -u $$(id -u):$$(id -g) -e HOME=/tmp \
               -e TF_VAR_konnect_token -e TF_VAR_public_url -e TF_VAR_public_ai_url -e TF_VAR_mcp_client_api_key \

@@ -1,0 +1,146 @@
+# TripNest alert rules. Prometheus evaluates them every 5 s; firing alerts show at http://localhost:9090/alerts and on
+# Grafana's "TripNest platform" dashboard. Nothing is sent anywhere (no Alertmanager on a demo laptop).
+#
+# Thresholds are for a demo: low enough that the acts' attack scripts trip some of them (that's the point), and
+# `for:` short enough to see an alert fire while you present. Every alert says where to look next.
+
+groups:
+  - name: gateway # Kong, from its prometheus plugin (both data planes)
+    rules:
+      - alert: KongServiceErrors
+        expr: |
+          sum by (service) (rate(kong_http_requests_total{code=~"5.."}[2m]))
+            / sum by (service) (rate(kong_http_requests_total[2m])) > 0.05
+          and sum by (service) (rate(kong_http_requests_total{code=~"5.."}[2m])) > 0.05
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }}: {{ $value | humanizePercentage }} of requests through Kong fail (5xx)"
+          description: >-
+            In Loki: {service_name="kong-gateway"} | kong_service_name="{{ $labels.service }}" |
+            http_response_status_code=~"5.."; kong_response_source says whether Kong or the service answered.
+
+      - alert: KongServiceSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le, service) (rate(kong_request_latency_ms_bucket[5m]))) > 1000
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }}: p95 through Kong is {{ $value | humanize }} ms"
+          description: >-
+            Jaeger: search the service for slow traces (min duration 1s) to see where the time goes; the "TripNest
+            services" dashboard shows SQL time and calls between services.
+
+      - alert: KongUpstreamTargetUnhealthy
+        expr: kong_upstream_target_health{state="healthy"} == 0
+        for: 30s
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.upstream }}: target {{ $labels.target }} is unhealthy"
+          description: Kong's health checks took it out of the load balancer. Check the container (make ps) and its logs.
+
+      - alert: KongDisconnectedFromKonnect
+        expr: kong_control_plane_connected == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }}: data plane lost its Konnect control plane"
+          description: >-
+            It keeps serving its last configuration but gets no changes (make act won't apply). Loki:
+            {service_name=~"kong|ai-gateway"} (container logs) for the clustering errors.
+
+  - name: ai # the AI Gateway
+    rules:
+      - alert: LLMSpendHigh
+        expr: sum(increase(kong_ai_llm_cost_total[1h])) > 1
+        labels: { severity: warning }
+        annotations:
+          summary: "LLM spend in the last hour: ${{ $value | printf \"%.2f\" }}"
+          description: >-
+            Who and which model: Grafana's AI Gateway row, or Langfuse (http://localhost:3300) sorted by cost. Act 5's
+            token budget per caller is the fix Kong offers.
+
+      - alert: AIGatewayErrors
+        expr: |
+          sum(rate(kong_http_requests_total{job="kong-ai-gateway", code=~"5.."}[5m])) > 0.02
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "AI Gateway: {{ $value | humanize }} 5xx per second"
+          description: >-
+            Usually the LLM provider (timeouts, 429s, outages). Loki: {service_name="kong-ai-gateway"} |
+            http_response_status_code=~"5..", then the kong_gen_ai_proxy_tried_targets_* fields.
+
+  - name: services # the services' own metrics (OpenTelemetry, through the collector)
+    rules:
+      - alert: ServiceErrors
+        expr: |
+          sum by (job) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[2m]))
+            / sum by (job) (rate(http_server_request_duration_seconds_count[2m])) > 0.05
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }}: {{ $value | humanizePercentage }} of its requests fail (5xx)"
+          description: 'Loki: {service_name="{{ $labels.job }}"} | detected_level="error"; each line links to its trace.'
+
+      - alert: SlowSQL
+        expr: |
+          histogram_quantile(0.95, sum by (le, job, db_operation_name) (rate(db_client_operation_duration_seconds_bucket[5m]))) > 0.25
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.job }}: p95 {{ $labels.db_operation_name }} takes {{ $value | humanizeDuration }}"
+          description: Jaeger shows each statement as a span (db.query.text); pgAdmin (http://localhost:5050) for the plan.
+
+      - alert: BookingsFailing
+        expr: sum by (reason) (increase(tripnest_bookings_total{status="failed"}[10m])) > 3
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanize }} bookings failed in 10 minutes ({{ $labels.reason }})"
+          description: >-
+            Every failed booking released its holds and refunded. Loki: {service_name="bookings-svc"} |= "Booking
+            failed" has the references and reasons.
+
+  - name: observability # the pipeline itself: if it drops data, the other alerts can't be trusted
+    rules:
+      - alert: ScrapeTargetDown
+        expr: up == 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Prometheus can't scrape {{ $labels.job }} ({{ $labels.instance }})"
+          description: Is its stack up? make ps.
+
+      - alert: TelemetryExportFailing
+        expr: |
+          sum by (job, exporter) (rate(otelcol_exporter_send_failed_spans[5m])) > 0
+          or sum by (job, exporter) (rate(otelcol_exporter_send_failed_log_records[5m])) > 0
+          or sum by (job, exporter) (rate(otelcol_exporter_send_failed_metric_points[5m])) > 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} can't deliver to {{ $labels.exporter }}"
+          description: >-
+            Data is being dropped. Loki: {service_name="otel-collector"} has the error (the backend's answer).
+            otlp_http/langfuse fails whenever the llm-observability stack is down and Nest is used.
+
+      - alert: TelemetryRefused
+        expr: |
+          sum by (job, receiver) (rate(otelcol_receiver_refused_spans[5m]) + rate(otelcol_receiver_failed_spans[5m])) > 0
+          or sum by (job, receiver) (rate(otelcol_receiver_refused_log_records[5m]) + rate(otelcol_receiver_failed_log_records[5m])) > 0
+          or sum by (job, receiver) (rate(otelcol_receiver_refused_metric_points[5m]) + rate(otelcol_receiver_failed_metric_points[5m])) > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.job }} refuses data on {{ $labels.receiver }}"
+          description: Usually its memory limit (memory_limiter); senders retry, then drop.
+
+      - alert: LokiDiscardingLogs
+        expr: sum by (reason) (rate(loki_discarded_samples_total[5m])) > 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Loki discards log lines: {{ $labels.reason }}"
+          description: >-
+            A rejected line takes its whole batch with it. Loki: {service_name="otel-collector"} |= "Dropping data"
+            names the stream and the limit.

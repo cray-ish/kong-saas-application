@@ -1,9 +1,9 @@
 # OpenTelemetry Collector: the one OTLP endpoint for the whole stack (otel-collector:4318 HTTP, :4317 gRPC).
 #
-#   Kong (opentelemetry plugin) ─┐                      ┌─► Jaeger  traces   (UI :16686, Grafana "Jaeger")
-#                                ├─► collector ─────────┤
-#   flights / hotels / bookings ─┘   (OTLP in)          ├─► Loki    logs     (Grafana "Loki")
-#                                                       └─► Langfuse  the AI Gateway's LLM calls (UI :3300)
+#   Kong (opentelemetry plugin) ─┐                      ┌─► Jaeger      traces        (UI :16686, Grafana "Jaeger")
+#   flights / hotels / bookings ─┼─► collector ─────────┼─► Loki        logs          (Grafana "Loki")
+#     (traces, logs, metrics)    │   (OTLP in)          ├─► Prometheus  metrics + span metrics (rate, errors, latency)
+#   other containers' log files ─┘                      └─► Langfuse    the AI Gateway's LLM calls (UI :3300)
 #
 # Senders only know this address, so a tracing or logging backend can be swapped here without touching Kong or the
 # services. Kong and the services put the trace and span IDs on every log record; Loki keeps them as structured
@@ -15,8 +15,46 @@ receivers:
       http: { endpoint: 0.0.0.0:4318 }
       grpc: { endpoint: 0.0.0.0:4317 }
 
+  # The logs of the containers that don't send OTLP: Keycloak (failed logins), Postgres, Redis, the PII service, the
+  # web app's nginx, the observability stack itself, and Kong's own errors (stderr; its requests come over OTLP). The
+  # services are left out: they send the same lines over OTLP. One file reader per container, started and stopped as
+  # Docker starts and stops them; the compose service becomes service.name ({service_name="keycloak"} in Loki).
+  receiver_creator/containers:
+    watch_observers: [docker_observer]
+    receivers:
+      filelog:
+        rule: >-
+          type == "container" && (labels["com.docker.compose.project"] in ["tripnest-identity", "tripnest-data",
+          "tripnest-api-gateway", "tripnest-ai-gateway", "tripnest-observability"]
+          || labels["com.docker.compose.service"] == "web")
+        config:
+          include: ["/var/lib/docker/containers/`container_id`/`container_id`-json.log"]
+          start_at: end
+          storage: file_storage
+          operators:
+            - { type: container, format: docker, add_metadata_from_filepath: false }
+        resource_attributes:
+          service.name: '`labels["com.docker.compose.service"]`'
+          service.namespace: '`labels["com.docker.compose.project"]`'
+          log.source: docker
+
+connectors:
+  # Rate, errors and duration for every span, from Kong's and the services' traces alike: the same measure for all
+  # of them, by operation (span name: "GET /api/flights", "SELECT flights_db", "POST /internal/holds"). Prometheus
+  # stores them as traces_span_metrics_*; Jaeger's Monitor tab and the "TripNest services" dashboard read them.
+  span_metrics:
+    namespace: traces.span.metrics
+    histogram:
+      unit: ms
+      explicit: { buckets: [2ms, 5ms, 10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 1s, 2500ms, 5s, 10s] }
+    dimensions:
+      - name: http.route
+      - name: http.response.status_code
+    metrics_flush_interval: 5s
+    metrics_expiration: 5m
+
 processors:
-  memory_limiter: { check_interval: 1s, limit_mib: 256, spike_limit_mib: 64 }
+  memory_limiter: { check_interval: 1s, limit_mib: 512, spike_limit_mib: 128 }
   batch: { timeout: 1s } # short, so traces and logs show up while you demo
   # Kong's access log records every request and response header. It redacts Authorization itself but not cookies, and
   # from act 3 the Keycloak and /developers session cookies pass through it. Drop anything that carries a credential.
@@ -44,31 +82,64 @@ processors:
       - delete_matching_keys(log.attributes, "^kong\\.(request\\.started_at|workspace\\.id)$")
       - delete_matching_keys(log.attributes, "^http\\.request\\.header\\.(sec[-_].*|connection|accept[-_]encoding|cache[-_]control|pragma|priority|upgrade[-_]insecure[-_]requests)$")
       - delete_matching_keys(log.attributes, "^http\\.response\\.header\\.(connection|date|server|via|access[-_]control[-_].*|x[-_]kong[-_](upstream|proxy|response)[-_]latency)$")
+  # Kong's container output, minus what already arrives richer over OTLP (with the trace ID): its stdout is the access
+  # log, and the stderr lines written during a request ("client: …, request: …") are the plugin's log records. What
+  # stays is Kong outside requests: startup, configuration received from Konnect, crashes.
+  filter/kong-stdout:
+    error_mode: ignore
+    logs:
+      log_record:
+        - resource.attributes["service.name"] == "kong" and attributes["log.iostream"] == "stdout"
+        - resource.attributes["service.name"] == "ai-gateway" and attributes["log.iostream"] == "stdout"
+        - 'resource.attributes["service.name"] == "kong" and IsMatch(body, ", client: [^,]+, server: ")'
+        - 'resource.attributes["service.name"] == "ai-gateway" and IsMatch(body, ", client: [^,]+, server: ")'
   # Same for traces: Jaeger gets the LLM call's model, tokens and timing, never the conversation (see langfuse below).
   transform/drop-llm-payloads:
     error_mode: ignore
     trace_statements:
       - delete_matching_keys(span.attributes, "^gen_ai\\.(input\\.messages|output\\.messages|system_instructions)$")
-  # Langfuse gets the LLM calls only: the AI Gateway's "chat <model>" span, whose gen_ai.* attributes become a
-  # generation (model, tokens, cost, latency, and the conversation when logged). Kong's other spans (router, plugins,
-  # CORS preflights, requests a guard blocked before any LLM) stay in Jaeger.
-  filter/llm-calls-only:
+  # Langfuse gets what the AI Gateway did with each question, one trace per request:
+  #   POST /ai/chat/completions        Kong's request span: user.id and session.id (trace-caller policy), its status
+  #   ├─ openid-connect                the login check
+  #   ├─ ai-prompt-guard, ai-sanitizer, ai-rate-limiting-advanced, …    guardrail observations (act 5)
+  #   │  └─ POST http://pii-service:8080/                                what a guardrail called, with its status
+  #   └─ ai-proxy-advanced             routing to a model
+  #      └─ chat <model>               the LLM call: a generation (model, tokens, cost, the conversation when logged)
+  # So a prompt a guardrail blocked shows up too: a trace with no generation, marked WARNING (4xx) or ERROR (5xx). The
+  # rest (router, CORS, DNS, preflights, requests without a valid token) stays in Jaeger, with every other service.
+  # Kong's internal requests are kept because the login's and the guardrails' spans, their parents, are.
+  filter/ai-requests-only:
     error_mode: ignore
     traces:
       span:
         - resource.attributes["service.name"] != "kong-ai-gateway"
-        - attributes["gen_ai.operation.name"] == nil
-  # Its parent (Kong's request span) isn't sent, so make the LLM call the root: one Langfuse trace per call, named after
-  # it. The trace ID stays the same, so a Langfuse trace still finds its full request in Jaeger. And Kong sends the
-  # conversation as structured attributes (a list of {role, parts}); Langfuse wants JSON text, or it shows the raw OTLP
-  # encoding. String() turns them into JSON.
-  transform/llm-call-as-trace:
+        - >-
+          not ((IsRootSpan() and attributes["http.method"] == "POST" and attributes["http.status_code"] != 401)
+          or attributes["gen_ai.operation.name"] != nil
+          or IsMatch(name, "^kong\\.access\\.plugin\\.(ai-.+|openid-connect)$")
+          or name == "kong.internal.request")
+  transform/ai-request-as-trace:
     error_mode: ignore
     trace_statements:
-      - set(span.parent_span_id, SpanID(0x0000000000000000))
+      # Names people read: "POST /ai/chat/completions" for the trace, "ai-prompt-guard" for a step, and the method and
+      # URL for a call Kong made.
+      - set(span.name, Concat([span.attributes["http.method"], span.attributes["http.route"]], " ")) where IsRootSpan() and span.attributes["http.route"] != nil
+      - set(span.name, Concat([span.attributes["http.method"], span.attributes["http.url"]], " ")) where span.name == "kong.internal.request" and span.attributes["http.url"] != nil
+      - replace_pattern(span.name, "^kong\\.access\\.plugin\\.", "")
+      - set(span.attributes["langfuse.observation.type"], "guardrail") where IsMatch(span.name, "^ai-(prompt-guard|semantic-prompt-guard|sanitizer|rate-limiting-advanced)$")
+      # What Kong refused (a guardrail's 400, a spent token budget's 429) or what failed (5xx, a call that got a 401
+      # from a provider), marked as such: Langfuse can filter traces by level.
+      - set(span.attributes["langfuse.observation.status_message"], Concat(["HTTP", String(span.attributes["http.status_code"])], " ")) where span.attributes["http.status_code"] >= 400
+      - set(span.attributes["langfuse.observation.level"], "WARNING") where IsRootSpan() and span.attributes["http.status_code"] >= 400 and span.attributes["http.status_code"] < 500
+      - set(span.attributes["langfuse.observation.level"], "ERROR") where span.attributes["http.status_code"] >= 500 or (not IsRootSpan() and span.attributes["http.status_code"] >= 400)
+      # Kong sends the conversation as structured attributes (a list of {role, parts}); Langfuse wants JSON text, or it
+      # shows the raw OTLP encoding. String() turns them into JSON. The question and answer also become the trace's
+      # input and output, which the trace list shows.
       - set(span.attributes["gen_ai.input.messages"], String(span.attributes["gen_ai.input.messages"])) where span.attributes["gen_ai.input.messages"] != nil
       - set(span.attributes["gen_ai.output.messages"], String(span.attributes["gen_ai.output.messages"])) where span.attributes["gen_ai.output.messages"] != nil
       - set(span.attributes["gen_ai.system_instructions"], String(span.attributes["gen_ai.system_instructions"])) where span.attributes["gen_ai.system_instructions"] != nil
+      - set(span.attributes["langfuse.trace.input"], span.attributes["gen_ai.input.messages"]) where span.attributes["gen_ai.input.messages"] != nil
+      - set(span.attributes["langfuse.trace.output"], span.attributes["gen_ai.output.messages"]) where span.attributes["gen_ai.output.messages"] != nil
 
 exporters:
   otlp_grpc/jaeger:
@@ -76,6 +147,8 @@ exporters:
     tls: { insecure: true }
   otlp_http/loki:
     endpoint: http://loki:3100/otlp # Loki's native OTLP ingestion (adds /v1/logs)
+  otlp_http/prometheus:
+    endpoint: http://prometheus:9090/api/v1/otlp # Prometheus' OTLP receiver (adds /v1/metrics)
   # Langfuse (llm-observability stack): OTLP over HTTP only, signed with the Nest project's keys (Basic auth, from
   # infra/secrets/otel-collector.env). Ingestion version 4 makes traces show up at once instead of minutes later.
   # When that stack is down, these exports fail and are dropped after a few retries; Jaeger and Loki carry on.
@@ -88,21 +161,39 @@ exporters:
 
 extensions:
   health_check: { endpoint: 0.0.0.0:13133 }
+  docker_observer: # which containers run, with their compose labels (for receiver_creator/containers)
+    endpoint: unix:///var/run/docker.sock
+    api_version: "1.44"
+  file_storage: # how far each container log has been read (a volume, see compose.yml)
+    directory: /var/lib/otelcol
+    create_directory: true
 
 service:
-  extensions: [health_check]
+  extensions: [health_check, docker_observer, file_storage]
   pipelines:
     traces:
       receivers: [otlp]
       processors: [memory_limiter, transform/drop-llm-payloads, batch]
-      exporters: [otlp_grpc/jaeger]
+      exporters: [otlp_grpc/jaeger, span_metrics]
     traces/langfuse:
       receivers: [otlp]
-      processors: [memory_limiter, filter/llm-calls-only, transform/llm-call-as-trace, batch]
+      processors: [memory_limiter, filter/ai-requests-only, transform/ai-request-as-trace, batch]
       exporters: [otlp_http/langfuse]
+    metrics:
+      receivers: [otlp, span_metrics]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_http/prometheus]
     logs:
       receivers: [otlp]
       processors: [memory_limiter, transform/drop-credentials, transform/trim-kong-access-logs, batch]
       exporters: [otlp_http/loki]
+    logs/containers:
+      receivers: [receiver_creator/containers]
+      processors: [memory_limiter, filter/kong-stdout, batch]
+      exporters: [otlp_http/loki]
   telemetry:
     logs: { level: warn }
+    metrics: # the collector's own: accepted, refused and failed items per receiver and exporter (Prometheus scrapes it)
+      level: normal
+      readers:
+        - pull: { exporter: { prometheus: { host: 0.0.0.0, port: 8888 } } }

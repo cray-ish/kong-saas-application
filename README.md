@@ -61,12 +61,12 @@ First start takes a few minutes: images download and the flights database is see
 | TripNest web app directly (no gateway) | http://localhost:8080 |
 | Konnect: API gateway configuration, data plane, analytics | cloud.konghq.com › Gateway Manager › `tripnest` |
 | Konnect: AI Gateway models, policies, MCP server | cloud.konghq.com › AI Gateway › `tripnest-ai` |
-| Grafana dashboard "TripNest × Kong" | http://localhost:3000 |
-| Jaeger traces | http://localhost:16686 |
-| Langfuse: every LLM call through the AI Gateway (act 4+) | http://localhost:3300 (login: `make passwords`) |
+| Grafana dashboards "TripNest × Kong", "TripNest services", "TripNest platform" | http://localhost:3000 |
+| Jaeger traces (Monitor tab: rate, errors, latency per operation) | http://localhost:16686 |
+| Langfuse: every Nest question through the AI Gateway, by traveler and conversation (act 4+) | http://localhost:3300 (login: `make passwords`) |
 | Logs (Loki) | Grafana › Explore › Loki, e.g. `{service_name="bookings-svc"}` |
 | Keycloak admin console (realm `tripnest`) | http://localhost:8180/auth/admin |
-| Prometheus | http://localhost:9090 |
+| Prometheus, and its alerts | http://localhost:9090 · http://localhost:9090/alerts |
 | Service API docs (direct, for development) | flights :8101/:8102 (v2 :8103) · hotels :8201 · bookings :8301 → `/docs` |
 | Postgres | `localhost:5433` (user `postgres`) |
 | pgAdmin: browse the databases | http://localhost:5050 (login: `make passwords`) |
@@ -143,10 +143,10 @@ alembic/        migrations
 Shared plumbing (JSON logs, request IDs, error format, identity, health checks, telemetry) lives in `apps/backend/common`.
 Every error has the same shape: `{"error": {"code", "message", "request_id", "details"}}`.
 
-### Traces and logs
+### Traces, logs and metrics
 
-Kong and the services send traces and logs over OTLP to the **OpenTelemetry Collector** (`otel-collector:4318`),
-which forwards traces to **Jaeger** and logs to **Loki**:
+Kong and the services send traces, logs and metrics over OTLP to the **OpenTelemetry Collector**
+(`otel-collector:4318`), which forwards traces to **Jaeger**, logs to **Loki** and metrics to **Prometheus**:
 
 - **Kong** (`opentelemetry` plugin, act 1+): a span per request with its plugins' timings, an access-log record per
   request, and its own errors. It starts the trace and passes it on (W3C `traceparent`), and returns `X-Trace-Id`.
@@ -157,18 +157,45 @@ which forwards traces to **Jaeger** and logs to **Loki**:
   trace and span IDs. `X-Request-ID` is the trace ID too, unless the caller sent one.
 - **Grafana** links the two: in a Jaeger trace, *Logs for this span* opens that trace's logs from every service; in
   Loki, each line's *Open trace in Jaeger* link opens its trace.
+- **Other containers' logs:** Keycloak (failed logins), Postgres, Redis, the PII service, the web app's nginx, Kong's
+  own errors and the observability stack itself don't speak OTLP; the collector reads their Docker log files and sends
+  them to Loki under the compose service's name (`{service_name="keycloak"}`).
+- **Metrics:** Kong's `prometheus` plugin (requests, latency, upstream health, AI tokens and cost), the services'
+  own (`http_server_request_duration_seconds` per route and version, `db_client_operation_duration_seconds` per SQL
+  operation, `tripnest_bookings_total` by outcome and reason, `tripnest_bookings_value_total`), and span metrics the
+  collector derives from every trace (`traces_span_metrics_*`: rate, errors and latency per operation, which Jaeger's
+  Monitor tab reads). Dashboards: *TripNest × Kong* (gateways), *TripNest services* (services, SQL, bookings) and
+  *TripNest platform* (alerts and the telemetry pipeline).
+- **Alerts** (`infra/observability/prometheus/rules/tripnest.yml`, at http://localhost:9090/alerts and on the platform
+  dashboard): Kong errors and latency, unhealthy upstream targets, a lost Konnect connection, LLM spend, service
+  errors, slow SQL, failing bookings, and the pipeline itself (a scrape target down, the collector failing to deliver
+  or refusing data, Loki discarding lines), because the other alerts can't be trusted when it drops data. Nothing is
+  sent anywhere; there is no Alertmanager on a demo laptop.
+- **Kept across restarts:** Jaeger (on disk, 72 h), Loki (72 h) and Prometheus (7 days) keep their data in volumes,
+  and the collector remembers how far it read each container log. `make clean` deletes them.
 
 Telemetry is on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (compose sets it), so tests and the CLI run without it.
 
 ### LLM calls (Langfuse)
 
 `make up-llm-observability` starts **Langfuse** at http://localhost:3300 (admin@tripnest.dev, password from
-`make passwords`). It shows each LLM call Nest makes through the AI Gateway: the model that answered, tokens, cost and
-latency, as one trace per call.
+`make passwords`). It shows each question Nest sends through the AI Gateway as one trace: what Kong did with it (login,
+guardrails, routing) and the LLM call, with the model that answered, tokens, cost and latency.
 
-- **Where it comes from:** for every LLM call, Kong's AI Gateway emits a `chat <model>` span carrying the OpenTelemetry
-  GenAI attributes (`gen_ai.request.model`, `gen_ai.usage.input_tokens`, …). The collector sends only those spans to
-  Langfuse, which turns each into a *generation*. The trace ID is the same as in Jaeger, where the full request is.
+- **Where it comes from:** Kong's AI Gateway traces every request; for each LLM call it adds a `chat <model>` span
+  carrying the OpenTelemetry GenAI attributes (`gen_ai.request.model`, `gen_ai.usage.input_tokens`, …), which Langfuse
+  turns into a *generation*. The collector sends Langfuse the AI requests only: Kong's request span, its AI policies
+  and the calls they made, and the LLM call (router, CORS, DNS and requests without a valid token stay in Jaeger). The
+  trace ID is the same as in Jaeger, where the full request is.
+- **Travelers and conversations:** the AI Gateway's `trace-caller` policy puts the caller's Keycloak ID (`user.id`)
+  and Nest's conversation ID (`session.id`, from the page's `X-Conversation-Id` header) on each trace, so Langfuse's
+  *Users* and *Sessions* pages group the questions by traveler and by chat.
+- **Guardrails (act 5):** the prompt guards, the PII sanitizer and the token budget show as *guardrail* steps. A prompt
+  Kong refused is a trace with no generation, marked WARNING (400 for a guard, 429 for a spent budget); a failure is
+  ERROR, with the failing call under its policy (e.g. the embeddings request of the semantic guard).
+- **Feedback:** 👍 / 👎 under a Nest reply becomes a `user-feedback` score (1 / 0) on that reply's trace. The page
+  sends it straight to Langfuse with the project's public key, which can only add scores; it is built into the web
+  app by `make up` / `make up-apps` (no key, no buttons).
 - **Cost:** Langfuse prices each call from `infra/tripnest.yaml` (`ai_gateway.models`). The `make` target loads the
   prices, so after a price change run `python3 infra/llm-observability/model_prices.py`.
 - **Conversations:** Kong also puts the prompt and the answer on the span (the models' `logging.payloads`, on by
@@ -180,7 +207,7 @@ latency, as one trace per call.
 page sends the conversation and a model name to Kong's AI Gateway (`:8010/ai/chat/completions`, act 4 onward; its own
 origin, allowed by CORS) and lists the models the AI Gateway serves (`/ai/models`). **Auto** lets Kong pick the cheapest model; any other choice goes to exactly that model. Under
 each reply, the page shows which model answered (Kong's `X-Kong-LLM-Model` header), the tokens used and, from act 5,
-cache hits and the traveler's remaining AI budget. The app holds no provider key or SDK. The chat logic is in
+cache hits and the traveler's remaining AI budget, plus 👍 / 👎 for Langfuse. The app holds no provider key or SDK. The chat logic is in
 `features/assistant/conversation.ts` (tested with `make web-test`). Without the AI Gateway the page says it isn't
 on yet.
 

@@ -1,8 +1,21 @@
-# Prometheus for the TripNest demo: scrapes both data planes' status listeners (the prometheus plugin on the API
-# gateway, the prometheus policy on the AI Gateway; act 1+).
+# Prometheus for the TripNest demo. Two ways in:
+#
+#   scraped    both Kong data planes (the prometheus plugin / policy, act 1+), and the observability stack itself
+#   pushed     OTLP from the OpenTelemetry Collector (--web.enable-otlp-receiver): the services' own metrics
+#              (requests, SQL, bookings) and the span metrics it computes from every trace (rate, errors, latency)
+#
+# Alert rules live in rules/; Grafana's "TripNest platform" dashboard and http://localhost:9090/alerts show them.
 global:
   scrape_interval: 5s      # short, so the dashboard reacts while you demo
   evaluation_interval: 5s
+
+rule_files: ["/etc/prometheus/rules/*.yml"]
+
+# OTLP metrics: service.name becomes `job` and service.instance.id `instance`; these resource attributes also become
+# labels, so a query can tell the flights canary (service_version="2.0.0") apart, and Jaeger's Monitor tab finds
+# its services (service_name).
+otlp:
+  promote_resource_attributes: [service.name, service.version, deployment.environment]
 
 scrape_configs:
   - job_name: kong # the API gateway: requests, latency, status codes per route and consumer
@@ -13,3 +26,17 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["ai-gateway:8100"]
+
+  # The observability stack watching itself: a pipeline that drops data shows up here (and fires an alert).
+  - job_name: otel-collector # accepted / refused / failed spans, logs and metrics, per receiver and exporter
+    static_configs:
+      - targets: ["otel-collector:8888"]
+  - job_name: loki # lines received, and lines discarded with the reason
+    static_configs:
+      - targets: ["loki:3100"]
+  - job_name: jaeger
+    static_configs:
+      - targets: ["jaeger:8888"]
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

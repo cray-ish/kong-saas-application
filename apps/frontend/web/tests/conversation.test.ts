@@ -39,6 +39,7 @@ test("reads which model Kong used, the tokens and the remaining budget", () => {
     "X-Kong-LLM-Model": "deepseek/deepseek-chat",
     "X-AI-RateLimit-Remaining-60-deepseek": "1840",
     "X-AI-RateLimit-Remaining-60-total": "920",
+    "X-Trace-Id": "abcff23e34a696f031befed596bafaf7",
   });
   const reply = readReply(
     { model: "deepseek-chat", choices: [{ message: { content: "  Hello!  " } }], usage: { prompt_tokens: 40, completion_tokens: 12 } },
@@ -47,7 +48,7 @@ test("reads which model Kong used, the tokens and the remaining budget", () => {
     850,
   );
   assert.equal(reply.content, "Hello!");
-  assert.deepEqual(reply.meta, { requested: AUTO, answeredBy: "deepseek/deepseek-chat", tokens: 52, cached: false, budgetLeft: 920, elapsedMs: 850, cutOff: false });
+  assert.deepEqual(reply.meta, { requested: AUTO, answeredBy: "deepseek/deepseek-chat", tokens: 52, cached: false, budgetLeft: 920, elapsedMs: 850, cutOff: false, traceId: "abcff23e34a696f031befed596bafaf7" });
   assert.equal(modelLabel(reply.meta.answeredBy, CATALOG), "DeepSeek V3");
 });
 
@@ -63,6 +64,7 @@ test("falls back to the reply body when Kong sends no model header, and spots ca
   assert.equal(reply.meta.cached, true);
   assert.equal(reply.meta.tokens, null);
   assert.equal(reply.meta.budgetLeft, null);
+  assert.equal(reply.meta.traceId, undefined); // no X-Trace-Id: no feedback buttons for this reply
   assert.equal(modelLabel("gpt-4.1-mini", CATALOG), "GPT-4.1 mini");
   assert.equal(modelLabel("some-new-model", CATALOG), "some-new-model");
   assert.equal(modelLabel(null, CATALOG), null);

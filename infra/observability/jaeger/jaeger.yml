@@ -1,0 +1,56 @@
+# Jaeger v2 for the TripNest demo: the collector's traces (OTLP), kept on disk (Badger, 72 h) so they survive a
+# restart, and the Monitor tab: request rate, errors and latency per service and operation, read from Prometheus
+# (the span metrics the OpenTelemetry Collector computes from these same traces).
+
+service:
+  extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [jaeger_storage_exporter]
+  telemetry:
+    resource: { attributes: [{ name: service.name, value: jaeger }] }
+    logs: { level: warn }
+    metrics: # Jaeger's own metrics, scraped by Prometheus (spans received, stored, dropped)
+      level: normal
+      readers:
+        - pull: { exporter: { prometheus: { host: 0.0.0.0, port: 8888 } } }
+
+extensions:
+  healthcheckv2:
+    use_v2: true
+    http: { endpoint: 0.0.0.0:13133 }
+  jaeger_query:
+    storage:
+      traces: traces
+      metrics: span-metrics
+  jaeger_storage:
+    backends:
+      traces:
+        badger:
+          # /tmp is a volume (compose.yml): the image has no other directory its user (10001) may write to.
+          directories: { keys: /tmp/badger/keys, values: /tmp/badger/values }
+          ephemeral: false
+          ttl: { spans: 72h } # like Loki's retention
+    metric_backends:
+      span-metrics:
+        prometheus:
+          endpoint: http://prometheus:9090
+          # The collector's spanmetrics connector names, as Prometheus stores them after OTLP ingestion
+          # (traces_span_metrics_calls_total, traces_span_metrics_duration_milliseconds_bucket).
+          normalize_calls: true
+          normalize_duration: true
+
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+
+processors:
+  batch: {}
+
+exporters:
+  jaeger_storage_exporter:
+    trace_storage: traces

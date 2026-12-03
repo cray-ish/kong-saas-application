@@ -25,7 +25,7 @@ output "models" {
 output "policies_enabled" {
   description = "AI Gateway policies active in this act (for the run sheet)."
   value = sort(distinct(concat(
-    ["prometheus", "opentelemetry", "cors"],
+    ["prometheus", "opentelemetry", "cors", "pre-function (trace-caller)"],
     local.on.ai ? ["ai-prompt-decorator", "request-termination", "openid-connect (auth strategy)"] : [],
     local.on.governance ? ["ai-prompt-guard", "ai-sanitizer", "ai-rate-limiting-advanced"] : [],
     local.on.semantic ? ["ai-semantic-prompt-guard", "ai-semantic-cache"] : [],

@@ -1,41 +1,70 @@
-# TripNest stack: observability. OTel Collector → Jaeger (traces) + Loki (logs), Prometheus (Kong metrics), Grafana.
+# TripNest stack: observability. Traces, logs and metrics from Kong and the services, in one place.
 #
-#   make up-observability      start it        make down-observability    stop it
+#   make up-observability      start it        make down-observability    stop it (keeps data)
 #
-# Each tool's configuration lives in its own folder next to this file.
+#   Kong, services ──OTLP──► otel-collector ──► Jaeger      traces        http://localhost:16686
+#   other containers' logs ──►      │       ├─► Loki        logs          Grafana › Explore › Loki
+#                                   │       ├─► Prometheus  metrics       http://localhost:9090
+#                                   │       └─► Langfuse    LLM calls     (llm-observability stack)
+#   Prometheus also scrapes Kong's /metrics and the stack itself; Grafana shows it all: http://localhost:3000
+#
+# Each tool's configuration lives in its own folder next to this file. Traces, logs and metrics are kept in volumes
+# (72 h of traces and logs, 7 days of metrics), so they survive a restart; make clean deletes them.
 
 name: tripnest-observability
 
 services:
-  # Kong and the services send traces and logs (OTLP) here; it forwards traces to Jaeger and logs to Loki.
+  # Kong and the services send traces, logs and metrics (OTLP) here. It forwards them, computes span metrics from the
+  # traces, and reads the logs of the containers that don't speak OTLP (Keycloak, Postgres, Redis, Kong's own errors).
   otel-collector:
-    image: otel/opentelemetry-collector:0.166.0
+    image: otel/opentelemetry-collector-contrib:0.166.0 # contrib: span metrics, Docker container logs
     restart: unless-stopped
     command: ["--config=/etc/otelcol/config.yml"]
     env_file: [../secrets/otel-collector.env] # LANGFUSE_OTLP_AUTH, rendered by make secrets
-    volumes: ["./otel-collector/otel-collector.yml:/etc/otelcol/config.yml:ro"]
-    depends_on: [jaeger, loki]
+    # Container logs: the Docker API says which containers run (and their compose names), and their log files are
+    # readable by root only. A local demo; the socket is a root-equivalent grant, so keep this off shared hosts.
+    user: "0"
+    volumes:
+      - ./otel-collector/otel-collector.yml:/etc/otelcol/config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - otel-collector-data:/var/lib/otelcol # where each container log was read up to, so a restart resends nothing
+    depends_on: [jaeger, loki, prometheus]
 
-  jaeger: # traces from Kong and the services (via the collector): UI at http://localhost:16686
+  jaeger: # traces from Kong and the services (via the collector): UI at http://localhost:16686, Monitor tab included
     # 2.20 is the last release with the /api endpoints Grafana's Jaeger data source calls (2.21+ only serve /api/v3).
     image: jaegertracing/jaeger:2.20.0
     restart: unless-stopped
+    command: ["--config", "/etc/jaeger/config.yml"]
+    volumes:
+      - ./jaeger/jaeger.yml:/etc/jaeger/config.yml:ro
+      - jaeger-data:/tmp # Badger's files (see jaeger.yml)
     ports: ["127.0.0.1:16686:16686"]
 
-  loki: # logs from Kong and the services (via the collector), each with its trace ID: query them in Grafana › Explore
+  loki: # logs from Kong, the services and the other containers, each with its trace ID: Grafana › Explore › Loki
     image: grafana/loki:3.7.11
     restart: unless-stopped
     command: ["-config.file=/etc/loki/config.yml"]
-    volumes: ["./loki/loki.yml:/etc/loki/config.yml:ro"]
+    volumes:
+      - ./loki/loki.yml:/etc/loki/config.yml:ro
+      - loki-data:/loki
     ports: ["127.0.0.1:3100:3100"]
 
-  prometheus: # scrapes Kong's /metrics (gateway stack)
+  prometheus: # Kong's metrics (scraped), the services' and span metrics (OTLP from the collector), alert rules
     image: prom/prometheus:v3.16.0
     restart: unless-stopped
-    volumes: ["./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-otlp-receiver # POST /api/v1/otlp/v1/metrics, from the collector
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
     ports: ["127.0.0.1:9090:9090"]
 
-  grafana: # the live dashboard on stage: http://localhost:3000 (dashboards are provisioned from files)
+  grafana: # the live dashboards on stage: http://localhost:3000 (provisioned from files)
     image: grafana/grafana:13.2.7
     restart: unless-stopped
     env_file: [../secrets/demo.env] # GF_SECURITY_ADMIN_PASSWORD
@@ -49,6 +78,12 @@ services:
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports: ["127.0.0.1:3000:3000"]
     depends_on: [prometheus, loki, jaeger]
+
+volumes:
+  otel-collector-data:
+  jaeger-data:
+  loki-data:
+  prometheus-data:
 
 networks:
   default:

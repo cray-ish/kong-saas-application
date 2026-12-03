@@ -1,11 +1,22 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
-import { aiApi, type ChatModel } from "../../api/endpoints";
+import { aiApi, feedbackApi, type ChatModel } from "../../api/endpoints";
 import { useAuth, type AuthUser } from "../../auth/AuthContext";
 import { ApiError } from "../../lib/apiClient";
 import { readJson, writeJson } from "../../lib/storage";
-import { AUTO, explainError, modelLabel, readReply, toBlocks, toMessages, type Block, type Inline, type Turn } from "./conversation";
+import {
+  AUTO,
+  explainError,
+  modelLabel,
+  newConversationId,
+  readReply,
+  toBlocks,
+  toMessages,
+  type Block,
+  type Inline,
+  type Turn,
+} from "./conversation";
 import { ModelPicker } from "./ModelPicker";
 
 const SUGGESTIONS = [
@@ -51,10 +62,13 @@ export function AssistantPage() {
 
 function Chat({ user }: { user: AuthUser }) {
   const chatKey = `tripnest.nest.chat.${user.id}`;
+  const conversationKey = `tripnest.nest.conversation.${user.id}`;
   const models = useQuery({ queryKey: ["ai-models"], queryFn: aiApi.models, retry: false, staleTime: 5 * 60_000 });
   const catalog = models.data?.data ?? [];
   const [model, setModel] = useState<string>(() => readJson(local, MODEL_KEY, AUTO));
   const [turns, setTurns] = useState<Turn[]>(() => readJson<Turn[]>(session, chatKey, []));
+  // Langfuse's session: every question of this chat, until "New chat".
+  const [conversationId, setConversationId] = useState<string>(() => readJson(session, conversationKey, newConversationId()));
   const [draft, setDraft] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -70,13 +84,16 @@ function Chat({ user }: { user: AuthUser }) {
     writeJson(session, chatKey, turns.length ? turns : null);
   }, [chatKey, turns]);
   useEffect(() => {
+    writeJson(session, conversationKey, conversationId);
+  }, [conversationKey, conversationId]);
+  useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [turns]);
 
   const ask = useMutation({
     mutationFn: async ({ history, requested }: { history: Turn[]; requested: string }) => {
       const started = performance.now();
-      const { data, headers } = await aiApi.chat(requested, toMessages(history));
+      const { data, headers } = await aiApi.chat(requested, toMessages(history), conversationId);
       return readReply(data, headers, requested, performance.now() - started);
     },
     onSuccess: (reply) =>
@@ -111,6 +128,21 @@ function Chat({ user }: { user: AuthUser }) {
     ask.mutate({ history, requested: selected });
   };
 
+  const newChat = () => {
+    setTurns([]);
+    setConversationId(newConversationId());
+  };
+
+  // Shown at once; if Langfuse can't be reached, the buttons go back to how they were.
+  const rate = (turn: Turn, helpful: boolean) => {
+    const traceId = turn.meta?.traceId;
+    if (!traceId || turn.helpful === helpful) return;
+    const mark = (value: boolean | undefined) =>
+      setTurns((t) => t.map((x) => (x.id === turn.id ? { ...x, helpful: value } : x)));
+    mark(helpful);
+    feedbackApi.rate(traceId, helpful).catch(() => mark(turn.helpful));
+  };
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     send(draft);
@@ -139,7 +171,7 @@ function Chat({ user }: { user: AuthUser }) {
         </div>
         <div className="assistant__tools">
           <ModelPicker models={catalog} value={selected} onChange={choose} disabled={ask.isPending} />
-          <button className="button button--small" type="button" onClick={() => setTurns([])} disabled={!turns.length || ask.isPending}>
+          <button className="button button--small" type="button" onClick={newChat} disabled={!turns.length || ask.isPending}>
             New chat
           </button>
         </div>
@@ -169,7 +201,7 @@ function Chat({ user }: { user: AuthUser }) {
         {turns.map((turn) => (
           <article key={turn.id} className={`bubble bubble--${turn.role}${turn.failed ? " bubble--failed" : ""}`}>
             {turn.role === "assistant" && !turn.failed ? <Rendered text={turn.content} /> : <p>{turn.content}</p>}
-            {turn.meta && <ReplyFooter meta={turn.meta} models={catalog} />}
+            {turn.meta && <ReplyFooter turn={turn} meta={turn.meta} models={catalog} onRate={(helpful) => rate(turn, helpful)} />}
           </article>
         ))}
 
@@ -207,8 +239,18 @@ function Chat({ user }: { user: AuthUser }) {
   );
 }
 
-/** Which model answered, as Kong reports it, plus what the gateway did for this reply. */
-function ReplyFooter({ meta, models }: { meta: NonNullable<Turn["meta"]>; models: ChatModel[] }) {
+/** Which model answered, as Kong reports it, plus what the gateway did for this reply, and the traveler's verdict. */
+function ReplyFooter({
+  turn,
+  meta,
+  models,
+  onRate,
+}: {
+  turn: Turn;
+  meta: NonNullable<Turn["meta"]>;
+  models: ChatModel[];
+  onRate: (helpful: boolean) => void;
+}) {
   const answered = modelLabel(meta.answeredBy, models);
   const parts = [
     meta.cached ? "From Kong's cache" : answered && (meta.requested === AUTO ? `Auto → ${answered}` : answered),
@@ -217,7 +259,34 @@ function ReplyFooter({ meta, models }: { meta: NonNullable<Turn["meta"]>; models
     `${(meta.elapsedMs / 1000).toFixed(1)} s`,
     meta.budgetLeft != null && `${meta.budgetLeft.toLocaleString()} tokens left this minute`,
   ].filter(Boolean);
-  return <footer className={`bubble__meta${meta.cached ? " bubble__meta--cached" : ""}`}>{parts.join(" · ")}</footer>;
+  const canRate = feedbackApi.enabled && meta.traceId && !turn.failed;
+  return (
+    <footer className={`bubble__meta${meta.cached ? " bubble__meta--cached" : ""}`}>
+      <span>{parts.join(" · ")}</span>
+      {canRate && (
+        <span className="feedback" role="group" aria-label="Was this answer helpful?">
+          <button
+            type="button"
+            className="feedback__button"
+            aria-pressed={turn.helpful === true}
+            title="Helpful"
+            onClick={() => onRate(true)}
+          >
+            👍
+          </button>
+          <button
+            type="button"
+            className="feedback__button"
+            aria-pressed={turn.helpful === false}
+            title="Not helpful"
+            onClick={() => onRate(false)}
+          >
+            👎
+          </button>
+        </span>
+      )}
+    </footer>
+  );
 }
 
 function Rendered({ text }: { text: string }) {
