@@ -1,8 +1,9 @@
 # Slides
 
-The TripNest × Kong deck: 22 hand-drawn slides, one Excalidraw frame each. Every act has a card (the stakeholder's
-problem) followed by an animated "In motion" scene: requests flow as dots, the problem plays out, and one click later
-Kong steps in and fixes it.
+The TripNest × Kong deck: 34 hand-drawn slides, one Excalidraw frame each. Every act has a card (the stakeholder's
+problem), then an animated "In motion" scene: requests flow as dots, the problem plays out, and one click later Kong
+steps in and fixes it. A "Plugins" slide follows: each plugin the act adds, where it runs and how TripNest uses it, one
+click per row. Act 3 does this twice, first for identity (with two slides on how it works), then for partners.
 
 ```bash
 make slides        # serve and present → http://127.0.0.1:8765/presenter.html

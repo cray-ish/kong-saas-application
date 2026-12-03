@@ -263,7 +263,7 @@ kong-saas-application/
 | 7 | Front ends | ✅ TripNest web UI (Keycloak login, Nest AI assistant with model choice) · ⏳ developers portal | Login → search → book → chat works in the browser |
 | 8 | Observability | Grafana dashboard (traffic + AI tokens/cost) | All panels move during the scripts |
 | 9 | Tunnel | Stable public URL; Keycloak/redirects configured for it | Full flow works from a phone over the tunnel |
-| 10 | Slides | ✅ `slides.excalidraw` + presenter, 22 slides with animated scenes | Clicks through all slides |
+| 10 | Slides | ✅ `slides.excalidraw` + presenter, 34 slides with animated scenes and a plugins slide per act | Clicks through all slides |
 | 11 | Run sheet + dry run | RUN-SHEET.md, TROUBLESHOOTING.md, full rehearsal from `make reset` | 35 min end to end, twice, without problems |
 
 ---

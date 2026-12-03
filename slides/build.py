@@ -233,6 +233,25 @@ def act_card(s: Slide, act: int, title_lines: str):
     s.text(120, 176, title_lines, size=96, font=EXCALIFONT)
 
 
+def plugin_table(s: Slide, act: int, title: str, rows):
+    """One row per click: (name, where it runs, how TripNest uses it). A leading "*" on the name marks a Kong feature
+    that isn't a plugin: drawn in white instead of the act's color."""
+    c = ACT_COLORS[act - 1]
+    s.heading(title, f"Act {act} · plugins", c)
+    s.text(1800, 100, "white = built into Kong, not a plugin", size=22, font=CASCADIA, color=MUTED, align="right")
+    name_x, where_x, how_x, top = 120, 600, 980, 340
+    for x, label in ((name_x, "plugin"), (where_x, "runs on"), (how_x, "how we use it")):
+        s.text(x, top - 58, label, size=24, font=CASCADIA, color=MUTED)
+    rh = min(126, 630 / len(rows))
+    for i, (name, where, how) in enumerate(rows):
+        y, st = top + i * rh, i + 1
+        s.line((name_x, y - 12), (1800, y - 12), color=FAINT, sw=1, rough=0, step=st)
+        s.text(name_x, y + 2, name.lstrip("*"), size=30, font=CASCADIA, color=INK if name.startswith("*") else c,
+               step=st)
+        s.text(where_x, y + 5, where, size=26, font=CASCADIA, color=MUTED, step=st)
+        s.text(how_x, y, how, size=32, font=NUNITO, color=INK, step=st)
+
+
 def flight_path(s: Slide, y_base: float, *, step=0, landing=False):
     """Dashed route across the slide with one stop per act, the deck's recurring motif."""
     pts = [(1060, y_base + 260), (1240, y_base + 60), (1480, y_base - 40), (1700, y_base - 160)]
@@ -445,6 +464,27 @@ def s_act1_motion(s: Slide):
               flows=[{"color": SKY, "every": 900, "speed": 380, "size": 6, "from": 2}])
 
 
+@slide("Act 1 · Plugins", """
+What Kong runs in act 1. Only two plugins, and both just watch: nothing is blocked yet. (click through the rows)
+Prometheus feeds Grafana. OpenTelemetry sends each request's trace to Jaeger and its access log to Loki, with the same
+trace ID. The rest is Kong itself: routes generated from the specs, the flights upstream, and the vault for secrets.
+Demo: book a trip, then open its trace in Jaeger.
+""")
+def s_act1_plugins(s: Slide):
+    plugin_table(s, 1, "Everything is visible from day one", [
+        ("prometheus", "every route",
+         "Requests, latency and upstream health,\nshown live in Grafana"),
+        ("opentelemetry", "every route",
+         "A trace per request in Jaeger, and an access\nlog with the same trace ID in Loki"),
+        ("*services + routes", "all 3 APIs",
+         "Generated from each team's OpenAPI spec:\none route per operation"),
+        ("*upstream", "flights",
+         "Two replicas behind one name, round-robin"),
+        ("*vault", "both gateways",
+         "Secrets come from Kong's environment,\nnever from Terraform state"),
+    ])
+
+
 @slide("Act 2 · We went viral", """
 Act 2. TripNest is a hit, and so is our flight search with a price-scraping bot.
 Real travelers are waiting four seconds for results.
@@ -560,13 +600,34 @@ def s_act2_motion(s: Slide):
     s.text(946, 874, "Kong", size=44, font=EXCALIFONT, color=LIME, align="center", step=1)
 
 
+@slide("Act 2 · Plugins", """
+What act 2 adds, in the order a search meets it. (click through the rows)
+Bot detection reads the User-Agent, so it stops the bots that say who they are. The rate limit catches the ones that
+lie: it counts per IP, in Redis, and blocked attempts count too, so a scraper that keeps hammering stays blocked.
+The cache answers repeated flight searches from Kong's memory; signed-in callers bypass it. Canary sends a tenth of
+flight traffic to v2.
+Demo: Grafana's rows "Bots and rate limits" and "Flight search cache", then a blocked bot and a cache hit in Jaeger.
+""")
+def s_act2_plugins(s: Slide):
+    plugin_table(s, 2, "Four plugins calm the flood", [
+        ("bot-detection", "flights + hotels",
+         "Known scrapers get a 403 by User-Agent,\nbefore any other work is done"),
+        ("rate-limiting-advanced", "flights + hotels",
+         "20 searches a minute per IP, counted in\nRedis, then 429"),
+        ("proxy-cache-advanced", "flights",
+         "The same search is answered from memory\nfor 60 seconds (signed-out visitors)"),
+        ("canary", "flights",
+         "10% of the traffic tries flights v2,\nand falls back to v1 if v2 is down"),
+        ("*health checks", "flights",
+         "Kong probes every 2 seconds and takes a\ndead replica out of rotation"),
+    ])
+
+
 @slide("Act 3 · Identity & partners", """
-Act 3. Two messages at once. The CISO found that bookings trust an X-User-Id header, so anyone can read
-anyone's trips. And BizDev signed two agencies: one on a Free plan, one Premium.
-(click) Demo: Mallory forges X-User-Id and reads Alice's bookings. make act N=3. Now she needs a Keycloak token,
-and the forged header is stripped. Free vs Premium side by side: one hits 429, one doesn't.
-Move the Free partner to Premium in Keycloak: limits change with no gateway change.
-A malformed booking dies at the edge, checked against the same OpenAPI spec.
+Act 3. Two messages at once. The CISO found that bookings trust an X-User-Id header, so anyone can read anyone's
+trips. And BizDev signed two agencies: one on a Free plan, one Premium.
+(click) First identity: who is calling? (click) Then partners: what may they do? One make act N=3 turns on both, but we
+take them one at a time, because the second is built on the first.
 """)
 def s_act3(s: Slide):
     act_card(s, 3, "Identity\n& partners")
@@ -574,67 +635,251 @@ def s_act3(s: Slide):
                 message="Anyone can send X-User-Id: alice\nand read Alice's bookings. Anyone.")
     s.slack(120, 470 + h + 30, 780, name="Leo", role="BizDev", initials="L", color=VIOLET,
             message="Two agencies want API access.\nOne pays, one doesn't.")
-    # plans table
-    x0, y0 = 1040, 200
-    s.text(x0, y0, "Plans = Keycloak groups", size=40, font=EXCALIFONT, color=VIOLET, step=1)
-    cols = [x0, x0 + 380, x0 + 600]
-    s.text(cols[1], y0 + 90, "Free", size=34, font=EXCALIFONT, color=INK, step=1)
-    s.text(cols[2], y0 + 90, "Premium", size=34, font=EXCALIFONT, color=VIOLET, step=1)
-    rows = [("Search", "30 / min", "300 / min"), ("Bookings API", "no", "yes"), ("Bookings docs", "no", "yes"),
-            ("AI tokens", "1k / min", "20k / min"), ("Agents (MCP)", "no", "yes")]
-    for i, (k, free, prem) in enumerate(rows):
-        y = y0 + 160 + i * 72
-        s.line((x0, y - 14), (x0 + 820, y - 14), color=FAINT, sw=1, rough=0, step=1)
-        s.text(x0, y, k, size=30, font=NUNITO, color=MUTED, step=1)
-        s.text(cols[1], y, free, size=28, font=CASCADIA, color=CORAL if free == "no" else INK, step=1)
-        s.text(cols[2], y, prem, size=28, font=CASCADIA, color=LIME if prem == "yes" else INK, step=1)
-    s.chips(1040, 780, ["openid-connect", "acl", "consumer groups", "rate-limiting-advanced", "oas-validation",
-                        "request-transformer"], VIOLET, step=2)
+    for i, (part, question, detail) in enumerate([
+        ("1  Identity", "Who are you?", "Keycloak says it, Kong checks it"),
+        ("2  Partners", "What may you do?", "Keycloak groups become plans"),
+    ]):
+        y, st = 250 + i * 320, i + 1
+        s.box(1040, y, 760, 240, stroke=VIOLET, bg=CARD, rounded=26, sw=3, step=st)
+        s.text(1080, y + 30, part, size=28, font=CASCADIA, color=VIOLET, step=st)
+        s.text(1080, y + 76, question, size=56, font=EXCALIFONT, step=st)
+        s.text(1080, y + 168, detail, size=30, font=NUNITO, color=MUTED, step=st)
+        if i:
+            s.arrow((1420, y - 70), (1420, y - 10), color=VIOLET, sw=3, step=st)
 
 
-@slide("Act 3 · In motion", """
-Watch Mallory. She sends X-User-Id: alice, bookings-svc believes her, and Alice's trips flow back to her.
-(click) Kong in front: every request needs a Keycloak token. Mallory's forged header gets 401. Alice's real token
+# -- Act 3, part 1: identity -------------------------------------------------------------
+
+@slide("Act 3 · Identity in motion", """
+Part 1, identity. Watch Mallory. She sends X-User-Id: alice, bookings-svc believes her, and Alice's trips flow back.
+(click) Kong in front: bookings needs a Keycloak token. Mallory's forged header alone gets 401. Alice's real token
 passes, and Kong sets her identity from the token, never from the client's headers.
-(click) And the plans: GlobeTrotter on Free hits its 30 per minute and gets 429s; SkyHigh on Premium sails through.
-Demo: the impersonation attack before and after make act N=3, then the Free vs Premium loop.
+(click) So Mallory signs in as herself and adds the forged header anyway. Her token is real, so she gets in, but Kong
+threw her header away and wrote her own name: she sees only her own trips.
+Demo: Locust with Traveler and Mallory, before and after make act N=3.
 """)
 def s_act3_motion(s: Slide):
     scene_titles(s, 3, [(0, "Anyone can be Alice", CORAL), (1, "Only real tokens get in", INK),
-                        (2, "Plans, enforced at the edge", INK)])
-    actor(s, 110, 290, "alice", "traveler")
-    actor(s, 110, 420, "mallory", "forged header", CORAL, dashed=True)
-    actor(s, 110, 600, "globetrotter", "Free plan", VIOLET, dashed=True, step=2)
-    actor(s, 110, 730, "skyhigh", "Premium plan", VIOLET, step=2)
-    target(s, 1440, 290, 340, 210, "bookings-svc", [("alice's trips", MUTED, 0, None)],
+                        (2, "And nobody can borrow a name", INK)])
+    actor(s, 110, 330, "alice", "traveler")
+    actor(s, 110, 560, "mallory", "forged header", CORAL, dashed=True)
+    target(s, 1440, 290, 340, 450, "bookings-svc", [("alice's trips", MUTED, 0, 2, 0), ("alice → hers", LIME, 2, None, 0),
+                                                    ("mallory → hers", INK, 2, None, 1)],
            pulse={"color": CORAL, "from": 0, "until": 1})
-    target(s, 1440, 620, 340, 200, "flights-svc", [("search", MUTED, 2, None)], step=2)
     gate(s, VIOLET)
     # alice: header in the problem state, a token once Kong is there
-    track(s, (412, 336), (1430, 360), flows=[
+    track(s, (412, 376), (1430, 376), flows=[
         {"color": INK, "every": 2200, "speed": 360, "size": 7, "labels": ["X-User-Id: alice"], "until": 1},
         {"color": INK, "every": 2200, "speed": 380, "size": 7, "labels": ["Bearer eyJhbGci…"], "labelColor": VIOLET,
-         "from": 1, "changeAtX": GATE_X + GATE_W, "changeTo": {"color": LIME, "labels": ["alice · verified"]}},
+         "from": 1, "changeAtX": GATE_X + GATE_W, "changeTo": {"color": LIME, "labels": ["X-User-Id: alice"]}},
     ])
-    # mallory: the forged header works, then it doesn't
-    track(s, (412, 466), (1430, 420), flows=[
+    # mallory: the forged header works, then it doesn't, then her own token gets her own name
+    track(s, (412, 606), (1430, 606), flows=[
         {"color": CORAL, "every": 1900, "speed": 400, "size": 7, "labels": ["X-User-Id: alice"], "until": 1},
-        {"color": CORAL, "every": 1500, "speed": 400, "size": 7, "labels": ["X-User-Id: alice"], "from": 1,
+        {"color": CORAL, "every": 1500, "speed": 400, "size": 7, "labels": ["X-User-Id: alice"], "from": 1, "until": 2,
          "blockX": STOP, "badges": ["401"]},
+        {"color": CORAL, "every": 2400, "speed": 360, "size": 7, "labels": ["her token + X-User-Id: alice"], "from": 2,
+         "changeAtX": GATE_X + GATE_W, "changeTo": {"color": INK, "labels": ["X-User-Id: mallory"]}},
     ])
-    track(s, (1430, 470), (412, 500), until=1, flows=[
+    track(s, (1430, 690), (412, 690), until=1, flows=[
         {"color": CORAL, "every": 2100, "speed": 380, "size": 7, "labels": ["alice's trips"], "until": 1},
     ])
-    # plans
-    track(s, (412, 646), (1430, 690), step=2, flows=[
-        {"color": VIOLET, "every": 230, "speed": 520, "size": 5, "from": 2, "blockX": STOP, "blockRatio": 0.7,
+
+
+@slide("Act 3 · How identity works", """
+What happens when Alice opens her trips. (click through the numbers)
+1. Her browser signs in at Keycloak; the login page is served through Kong at /auth. 2. Keycloak gives it a signed
+token, good for 30 minutes. 3. Each API call carries that token. 4. Kong first drops every identity header the client
+sent. 5. Then it checks the token: Keycloak's signature, the issuer and the expiry. It gets Keycloak's public keys
+itself, so no call to Keycloak per request. 6. Only then does Kong write X-User-Id, from the token. The service trusts
+that header because only Kong can reach it.
+Demo: sign in as alice, book a trip, and open the booking's trace in Jaeger.
+""")
+def s_act3_how(s: Slide):
+    s.heading("How Kong knows it's Alice", "Act 3 · identity · under the hood", VIOLET)
+    s.box(120, 380, 300, 380, stroke=INK, bg=CARD, rounded=26, sw=3)
+    s.text(270, 410, "Alice's\nbrowser", size=42, font=EXCALIFONT, align="center")
+    s.box(1440, 290, 360, 190, stroke=VIOLET, bg=CARD, rounded=26, sw=3)
+    s.text(1620, 312, "Keycloak", size=44, font=EXCALIFONT, color=VIOLET, align="center")
+    s.text(1620, 384, "users, groups,\nsigning keys", size=24, font=CASCADIA, color=MUTED, align="center")
+    s.box(1440, 700, 360, 190, stroke=INK, bg=CARD, rounded=26, sw=3)
+    s.text(1620, 722, "bookings-svc", size=44, font=EXCALIFONT, align="center")
+    s.text(1620, 800, "reads X-User-Id", size=24, font=CASCADIA, color=MUTED, align="center")
+    s.box(790, 290, 360, 600, stroke=VIOLET, bg=CARD_2, rounded=30, sw=3)
+    s.text(970, 312, "Kong", size=48, font=EXCALIFONT, color=VIOLET, align="center")
+    # 1 + 2: sign in, get a token
+    s.text(605, 350, "1  sign in at /auth", size=25, font=CASCADIA, align="center", step=1)
+    s.arrow((430, 400), (782, 400), color=INK, sw=2, step=1)
+    s.arrow((1158, 355), (1432, 355), color=INK, sw=2, step=1)
+    s.text(605, 440, "2  a signed token", size=25, font=CASCADIA, color=VIOLET, align="center", step=2)
+    s.arrow((782, 490), (430, 490), color=VIOLET, sw=2, step=2)
+    s.arrow((1432, 410), (1158, 410), color=VIOLET, sw=2, step=2)
+    # 3: the API call
+    s.text(605, 570, "3  GET /api/bookings", size=25, font=CASCADIA, align="center", step=3)
+    s.text(605, 606, "Bearer eyJhbGci…", size=22, font=CASCADIA, color=VIOLET, align="center", step=3)
+    s.arrow((430, 656), (782, 656), color=INK, sw=2, step=3)
+    # 4-6: what Kong does with it
+    for i, (label, detail, c) in enumerate([
+        ("4  drop", "any X-User-Id the\nclient sent", CORAL),
+        ("5  check", "signature, issuer,\nexpiry", VIOLET),
+        ("6  write", "X-User-Id: alice,\nfrom the token", LIME),
+    ]):
+        y, st = 480 + i * 132, i + 4
+        s.box(816, y, 308, 116, stroke=c, bg=CARD, rounded=18, step=st)
+        s.text(836, y + 10, label, size=25, font=CASCADIA, color=c, step=st)
+        s.text(836, y + 44, detail, size=24, font=NUNITO, step=st)
+    s.arrow((1132, 660), (1560, 488), color=MUTED, sw=2, style="dashed", step=5)
+    s.text(1470, 560, "public keys", size=22, font=CASCADIA, color=MUTED, step=5)
+    s.arrow((1158, 800), (1432, 800), color=LIME, sw=3, step=6)
+    s.text(1295, 756, "X-User-Id: alice", size=24, font=CASCADIA, color=LIME, align="center", step=6)
+
+
+@slide("Act 3 · From token to headers", """
+What's inside the token, and what Kong does with it. (click through the rows)
+traveler_id says which traveler this is. Only travelers' tokens have one, so a partner's token can never become a
+traveler. email goes along for the booking confirmation. azp is the app that asked for the token: the web app here, an
+agency for a partner, and from act 6 the customer who pays. groups becomes the plan, which is part 2.
+(click) The services have no login code and no keys. They read four headers.
+""")
+def s_act3_claims(s: Slide):
+    s.heading("The token says it, Kong passes it on", "Act 3 · identity · under the hood", VIOLET)
+    s.text(120, 290, "In Alice's token", size=40, font=EXCALIFONT, color=VIOLET)
+    s.text(800, 290, "Header Kong sets", size=40, font=EXCALIFONT, color=LIME)
+    s.text(1300, 290, "What it's for", size=40, font=EXCALIFONT, color=MUTED)
+    for i, (claim, value, header, use) in enumerate([
+        ("traveler_id", "alice", "X-User-Id", "Whose trips these are\n(travelers only)"),
+        ("email", "alice@tripnest.dev", "X-User-Email", "The contact on a booking"),
+        ("azp", "tripnest-web", "X-Client-Id", "Which app called, and later\nwho pays (act 6)"),
+        ("groups", "travelers", "X-Groups", "The plan and its rights\n(part 2)"),
+    ]):
+        y, st = 380 + i * 120, i + 1
+        s.line((120, y - 14), (1800, y - 14), color=FAINT, sw=1, rough=0, step=st)
+        s.text(120, y, claim, size=30, font=CASCADIA, color=VIOLET, step=st)
+        s.text(120, y + 42, value, size=24, font=CASCADIA, color=MUTED, step=st)
+        s.arrow((600, y + 34), (760, y + 34), color=VIOLET, sw=3, step=st)
+        s.text(800, y + 14, header, size=32, font=CASCADIA, color=LIME, step=st)
+        s.text(1300, y, use, size=30, font=NUNITO, step=st)
+    s.text(960, 890, "No login code in any service. They just read headers.", size=42, font=EXCALIFONT,
+           align="center", step=5)
+
+
+@slide("Act 3 · Identity plugins", """
+The plugins behind part 1. (click through the rows)
+Only two. The request transformer throws away identity headers from outside, and it's ordered to run before
+openid-connect; otherwise it would throw away Kong's own. openid-connect does the rest: required on bookings, optional
+on search, so visitors can still look for flights at act 2's limit.
+(openid-connect also guards the developer portal, which we don't show.)
+""")
+def s_act3_identity_plugins(s: Slide):
+    plugin_table(s, 3, "Two plugins settle who you are", [
+        ("request-transformer", "every route",
+         "Removes X-User-Id, X-User-Email,\nX-Client-Id and X-Groups from outside"),
+        ("openid-connect", "bookings",
+         "A valid Keycloak token or a 401, then\nthe identity headers from the token"),
+        ("openid-connect", "flights + hotels",
+         "The same check, but optional: visitors\nwithout a token may still search"),
+        ("*plugin ordering", "every route",
+         "Remove first, check second, so only\nKong's own headers get through"),
+        ("*anonymous consumer", "flights + hotels",
+         "Visitors without a token share this name\nand keep act 2's per-IP limit"),
+    ])
+
+
+# -- Act 3, part 2: partners -------------------------------------------------------------
+
+@slide("Act 3 · Partners", """
+Part 2, partners. Now that Kong knows who's calling, it can decide what they may do. Leo signed two agencies:
+GlobeTrotter on Free, SkyHigh on Premium.
+(click) They're machines, so there's no login page: each sends its client ID and secret to Keycloak and gets a token.
+No traveler_id in it, just the agency and its group.
+(click) The group is the plan. That's all the gateway needs to know.
+""")
+def s_act3_partners(s: Slide):
+    s.text(120, 104, "ACT 3 · PARTNERS", size=28, font=CASCADIA, color=VIOLET)
+    s.line((120, 150), (220, 150), color=VIOLET, sw=3, rough=0)
+    s.text(120, 176, "What may you do?", size=84, font=EXCALIFONT)
+    s.slack(120, 350, 780, name="Leo", role="BizDev", initials="L", color=VIOLET,
+            message="Two agencies want API access.\nOne pays, one doesn't.")
+    s.box(120, 620, 780, 270, stroke=VIOLET, bg=CARD, rounded=26, step=1)
+    s.text(156, 644, "A partner signs in as a machine", size=36, font=EXCALIFONT, color=VIOLET, step=1)
+    for i, (k, v) in enumerate([("sends", "client ID + secret, no login page"), ("azp", "globetrotter-agency"),
+                                ("groups", "partner-free"), ("traveler_id", "none: never a traveler")]):
+        s.text(156, 708 + i * 42, k, size=24, font=CASCADIA, color=MUTED, step=1)
+        s.text(380, 708 + i * 42, v, size=24, font=CASCADIA, step=1)
+    # plans table
+    x0, y0 = 1040, 250
+    s.text(x0, y0, "Plans = Keycloak groups", size=44, font=EXCALIFONT, color=VIOLET, step=2)
+    cols = [x0, x0 + 360, x0 + 570]
+    s.text(cols[1], y0 + 90, "Free", size=36, font=EXCALIFONT, color=INK, step=2)
+    s.text(cols[2], y0 + 90, "Premium", size=36, font=EXCALIFONT, color=VIOLET, step=2)
+    rows = [("Search", "30 / min", "300 / min"), ("Bookings API", "no", "yes"),
+            ("AI tokens (act 5)", "1k / min", "20k / min"), ("Agents (act 7)", "no", "yes")]
+    for i, (k, free, prem) in enumerate(rows):
+        y = y0 + 170 + i * 84
+        s.line((x0, y - 16), (x0 + 760, y - 16), color=FAINT, sw=1, rough=0, step=2)
+        s.text(x0, y, k, size=32, font=NUNITO, color=MUTED, step=2)
+        s.text(cols[1], y, free, size=28, font=CASCADIA, color=CORAL if free == "no" else INK, step=2)
+        s.text(cols[2], y, prem, size=28, font=CASCADIA, color=LIME if prem == "yes" else INK, step=2)
+
+
+@slide("Act 3 · Partners in motion", """
+Two agencies, both with a valid token. Without plans, Kong would treat them alike: same searches, same bookings.
+(click) With plans: GlobeTrotter on Free hits its 30 searches a minute and gets 429s. SkyHigh on Premium sails through
+with 300.
+(click) And booking is for Premium: GlobeTrotter gets a 403, SkyHigh's bookings go through.
+Demo: Locust with FreePartner and PremiumPartner. Then move GlobeTrotter to Premium in Keycloak: its limits change with
+no gateway change. Move it back afterwards.
+""")
+def s_act3_partners_motion(s: Slide):
+    scene_titles(s, 3, [(0, "Paying or not, same treatment", CORAL), (1, "Each plan has its own limit", INK),
+                        (2, "Booking is for Premium", INK)])
+    actor(s, 110, 330, "globetrotter", "Free plan", VIOLET, dashed=True)
+    actor(s, 110, 680, "skyhigh", "Premium plan", VIOLET)
+    target(s, 1440, 290, 340, 230, "flights-svc", [("search", MUTED, 0, None)])
+    target(s, 1440, 630, 340, 230, "bookings-svc", [("book", MUTED, 0, None)])
+    gate(s, VIOLET)
+    # search
+    track(s, (412, 360), (1430, 360), flows=[
+        {"color": VIOLET, "every": 230, "speed": 520, "size": 5, "until": 1},
+        {"color": VIOLET, "every": 230, "speed": 520, "size": 5, "from": 1, "blockX": STOP, "blockRatio": 0.7,
          "badges": ["429"], "badgeEvery": 3},
     ])
-    track(s, (412, 776), (1430, 770), step=2, flows=[
-        {"color": VIOLET, "every": 230, "speed": 520, "size": 5, "from": 2},
+    track(s, (412, 710), (GATE_X + GATE_W / 2, 560), (1430, 450), flows=[
+        {"color": VIOLET, "every": 230, "speed": 520, "size": 5},
     ])
-    s.text(1020, 614, "Free: 30 / min", size=22, font=CASCADIA, color=VIOLET, step=2)
-    s.text(1020, 724, "Premium: 300 / min", size=22, font=CASCADIA, color=VIOLET, step=2)
+    s.text(1020, 316, "Free: 30 / min", size=22, font=CASCADIA, color=VIOLET, step=1)
+    s.text(1110, 440, "Premium: 300 / min", size=22, font=CASCADIA, color=VIOLET, step=1)
+    # bookings
+    track(s, (412, 400), (GATE_X + GATE_W / 2, 620), (1430, 700), flows=[
+        {"color": CORAL, "every": 1700, "speed": 420, "size": 7, "labels": ["POST /api/bookings"], "until": 2},
+        {"color": CORAL, "every": 1700, "speed": 420, "size": 7, "labels": ["POST /api/bookings"], "from": 2,
+         "blockX": STOP, "badges": ["403"]},
+    ])
+    track(s, (412, 790), (1430, 790), flows=[
+        {"color": LIME, "every": 2000, "speed": 420, "size": 7, "labels": ["POST /api/bookings"]},
+    ])
+
+
+@slide("Act 3 · Partner plugins", """
+The plugins behind part 2. (click through the rows)
+openid-connect, the same one as in part 1, reads the token's groups. Consumer groups are Kong's side of the plans. ACL
+says who may book. The rate limit has one version per plan. OAS validation keeps bad bookings out, checked against the
+same spec the routes came from.
+Demo: show the consumer groups in Konnect, next to the groups in Keycloak.
+""")
+def s_act3_partner_plugins(s: Slide):
+    plugin_table(s, 3, "Three plugins settle what you may do", [
+        ("openid-connect", "all 3 APIs",
+         "The same token check as before: its groups\nput the caller in a plan"),
+        ("*consumer groups", "plans",
+         "Keycloak group = plan. Move a partner in\nKeycloak and its limits change"),
+        ("acl", "bookings",
+         "Travelers and Premium partners only,\neveryone else gets 403"),
+        ("rate-limiting-advanced", "flights + hotels",
+         "By plan: Free 30, travelers 60,\nPremium 300 searches a minute"),
+        ("oas-validation", "bookings",
+         "A malformed booking gets a 400, checked\nagainst the team's OpenAPI spec"),
+    ])
 
 
 @slide("Act 4 · We added AI", """
@@ -707,6 +952,31 @@ def s_act4_motion(s: Slide):
     s.text(1610, 820, "new model = one config entry", size=26, font=CASCADIA, color=AMBER, align="center", step=2)
 
 
+@slide("Act 4 · Plugins", """
+Now the second gateway. On the AI Gateway, plugins are called policies. (click through the rows)
+The same Keycloak tokens work here. The prompt decorator adds TripNest's instructions, so apps never send their own.
+Request termination answers the model menu straight from the gateway. CORS lets the web app call this gateway from
+the browser. Provider and models are the gateway's own objects: the DeepSeek key stays in the vault. Prometheus and
+OpenTelemetry run here too, now with tokens and cost.
+Demo: Ask Nest, then the model menu.
+""")
+def s_act4_plugins(s: Slide):
+    plugin_table(s, 4, "The AI Gateway's first policies", [
+        ("openid-connect", "Nest's models",
+         "Only signed-in travelers and partners:\nthe same Keycloak token as the APIs"),
+        ("ai-prompt-decorator", "Nest's models",
+         "Puts TripNest's instructions in front of\nevery question"),
+        ("request-termination", "GET /ai/models",
+         "Kong answers with the model menu itself;\nthe app has no list"),
+        ("cors", "AI Gateway",
+         "Lets the web app call it from the browser\nand read which model answered"),
+        ("*model provider", "DeepSeek",
+         "Holds the API key, read from the vault"),
+        ("*models", "auto, deepseek",
+         "The name the app sends decides\nwhich LLM answers"),
+    ])
+
+
 @slide("Act 5 · AI goes wrong", """
 Act 5. Success brings trouble. Customers paste passport numbers into the chat, someone tries to jailbreak Nest,
 and the CFO has seen the bill.
@@ -770,6 +1040,31 @@ def s_act5_motion(s: Slide):
     # semantic cache: answers come straight back from Kong
     track(s, (GATE_X - 6, 466), (420, 466), step=1, flows=[
         {"color": LIME, "every": 3100, "speed": 520, "size": 6, "labels": ["cache hit · 50 ms · $0"], "from": 1},
+    ])
+
+
+@slide("Act 5 · Plugins", """
+What act 5 switches on. (click through the rows)
+Prompt guard stops known jailbreak patterns. The sanitizer swaps personal data for placeholders before DeepSeek sees
+it, and fails closed. Each caller has its own token budget, sized by the plan. The two semantic ones compare meaning,
+not words: they need an embeddings key, so say whether they're on today.
+Failover needs a second model in tripnest.yaml; with only DeepSeek it has nowhere to go.
+Demo: jailbreak, passport number, token burn as a Free partner.
+""")
+def s_act5_plugins(s: Slide):
+    plugin_table(s, 5, "Five guards for AI calls", [
+        ("ai-prompt-guard", "every AI model",
+         "Known jailbreak patterns get a 400"),
+        ("ai-semantic-prompt-guard", "every AI model",
+         "The same intent in other words\n(needs an embeddings key)"),
+        ("ai-sanitizer", "every AI model",
+         "Passports, cards, emails and phones become\nplaceholders before the LLM sees them"),
+        ("ai-rate-limiting-advanced", "every caller",
+         "AI tokens a minute by plan: Free 1k,\ntravelers 5k, Premium 20k, then 429"),
+        ("ai-semantic-cache", "Nest's models",
+         "Reworded repeats answered from Redis for\n5 minutes (needs an embeddings key)"),
+        ("*failover", "every AI model",
+         "Retries on the next cheapest model, once\na second one is configured"),
     ])
 
 
@@ -886,6 +1181,29 @@ def s_act6_motion(s: Slide):
     s.text(1750, 876, "$93.88", size=30, font=EXCALIFONT, color=EMERALD, align="right", step=2, delay=2200)
 
 
+@slide("Act 6 · Plugins", """
+What act 6 adds. (click through the rows)
+One plugin, on both gateways. The API gateway reports API calls, the AI Gateway reports LLM tokens, and only for
+partner plans. The customer is the token's client ID, which openid-connect has passed on since act 3.
+Konnect does the pricing: Premium is 49 dollars a month, 1,000 calls included, then 0.2 cents a call, and 4 dollars per
+million AI tokens. Entitlement enforcement could block a partner who's out of credit; it's off today.
+Demo: Konnect Metering & Billing: meters, plans, customers, invoices.
+""")
+def s_act6_plugins(s: Slide):
+    plugin_table(s, 6, "One plugin meters both gateways", [
+        ("metering-and-billing", "API gateway",
+         "Each API call becomes a usage event:\nkong.api_request"),
+        ("metering-and-billing", "AI Gateway",
+         "LLM tokens become usage events too,\nfor partner plans only"),
+        ("openid-connect", "both gateways",
+         "Passes on the token's client ID: that's\nthe customer who pays"),
+        ("entitlement-enforcement", "off today",
+         "Could block a partner whose plan or\ncredit is used up"),
+        ("*Konnect Billing", "Konnect",
+         "Meters, plans and prices turn usage\ninto invoices"),
+    ])
+
+
 @slide("Act 7 · Agents", """
 Act 7, the finale. The CEO noticed customers asking their own AI assistants to book trips.
 (click) An agent needs two things: a brain (an LLM) and hands (tools). Both go through Kong's AI Gateway.
@@ -947,6 +1265,31 @@ def s_act6_motion(s: Slide):
     track(s, (412, 686), (1430, 790), step=1, flows=[
         {"color": CYAN, "every": 1400, "speed": 420, "size": 6, "labels": ["create_booking"], "from": 1,
          "blockX": STOP, "badges": ["403"]}])
+
+
+@slide("Act 7 · Plugins", """
+What act 7 adds. (click through the rows)
+An agent has a brain and hands. The brain, its LLM calls, uses an API key and passes act 5's guards, without the
+semantic cache: in a tool loop a cached answer would be wrong. The hands, its tool calls, use MCP with a Keycloak
+token. Only Premium sees the tools, and each call goes back through the API gateway, so act 3's rules and act 6's
+billing still apply.
+Demo: the Free agent sees no tools, the Premium agent books a trip.
+""")
+def s_act7_plugins(s: Slide):
+    plugin_table(s, 7, "Agents meet the same rules", [
+        ("key-auth", "/ai/v1  brain",
+         "The agent app's API key for its LLM calls"),
+        ("act 5's guards", "/ai/v1  brain",
+         "Prompt guards, PII removal and the Premium\ntoken budget, as in Nest"),
+        ("metering-and-billing", "/ai/v1  brain",
+         "The agent's LLM tokens, billed to\ntripnest-agent"),
+        ("openid-connect", "/mcp  hands",
+         "A Keycloak token for every tool call"),
+        ("*MCP server", "/mcp  hands",
+         "9 tools, each one API operation, called\nthrough the API gateway"),
+        ("*tool access + limit", "/mcp  hands",
+         "Premium plan only, 60 tool calls a minute"),
+    ])
 
 
 @slide("Tools from operations", """
