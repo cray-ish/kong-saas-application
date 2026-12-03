@@ -5,6 +5,7 @@ Run it with `make load` (web UI on http://localhost:8089, pick the classes for t
 reads like a cast list; the Failures tab names what Kong did ("403 · bot-detection", "429 · rate limit", ...).
 
   class            act  what it does                                          what Kong does about it
+  Visitor           1+  signed out, repeats the popular flight searches         answers from its cache (act 2)
   Traveler          1+  searches, sometimes books; token + identity headers    nothing: it should always get through
   PriceGrabberBot    2  scrapes fares from one server, bot User-Agent           403 bot-detection
   StealthScraper     2  same, but with a browser User-Agent                     429 anonymous rate limit (per IP)
@@ -26,8 +27,9 @@ import random
 
 from locust import HttpUser, between, task
 
-from support import (AI_GATEWAY, API_GATEWAY, ATTACKER_IP, BOT_IP, CITIES, FLOOD_IP, ROUTES, SCRAPED_AIRPORTS,
-                     TRAVELERS, bearer, client_token, day, judge, passenger, residential_ip, user_token)
+from support import (AI_GATEWAY, API_GATEWAY, ATTACKER_IP, BOT_IP, CITIES, FLOOD_IP, POPULAR_SEARCHES, ROUTES,
+                     SCRAPED_AIRPORTS, TRAVELERS, bearer, client_token, day, judge, passenger, residential_ip,
+                     user_token)
 
 BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
 
@@ -54,6 +56,23 @@ class _ApiUser(HttpUser):
 
 
 # ---- Act 1+: the people TripNest is for -------------------------------------------------------------------------
+class Visitor(_ApiUser):
+    """Browses without signing in, always the same popular searches. From act 2 Kong answers repeats from its cache.
+
+    Signed-in travelers don't get the cache: Kong bypasses it for requests that carry an Authorization header."""
+    weight = 6
+    wait_time = between(4, 8)  # about 10 searches a minute, under the per-IP limit
+
+    def on_start(self):
+        self.ip = residential_ip()
+
+    @task
+    def popular_search(self):
+        origin, destination, offset = random.choice(POPULAR_SEARCHES)
+        self.search_flights("visitor: popular flight search", {"X-Forwarded-For": self.ip, "User-Agent": BROWSER_UA},
+                            route=(origin, destination), offset=offset)
+
+
 class Traveler(_ApiUser):
     """A signed-in traveler, like the web app: sends its token and the identity headers. Should always get through."""
     weight = 10

@@ -549,7 +549,7 @@
       "id": 8,
       "type": "timeseries",
       "title": "p95 latency by service",
-      "description": "Act 2: flight search drops from ~250 ms to a few ms when the cache answers.",
+      "description": "Every request, cached or not. The cache panels below show what act 2's cache does to flight searches.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -720,13 +720,639 @@
       }
     },
     {
+      "id": 18,
+      "type": "row",
+      "title": "Bots and rate limits (act 2+)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Searches / s by what Kong decided",
+      "description": "Flight and hotel searches: let through, blocked as a bot, or over the limit. Before act 2 everything is let through.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(kong_http_requests_total{service=~\"flights|hotels\",code=~\"2..\"}[1m])) or vector(0)",
+          "legendFormat": "Let through",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(kong_http_requests_total{service=~\"flights|hotels\",code=\"403\",source=\"kong\"}[1m])) or vector(0)",
+          "legendFormat": "Bot detection (403)",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(kong_http_requests_total{service=~\"flights|hotels\",code=\"429\",source=\"kong\"}[1m])) or vector(0)",
+          "legendFormat": "Rate limit (429)",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Let through"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Bot detection (403)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#F2495C"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Rate limit (429)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "bargauge",
+      "title": "Bot detection: blocked in the last minute, by User-Agent",
+      "description": "Who said it was a bot. These requests never reach flights-svc or hotels-svc.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 23,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "queryType": "instant",
+          "instant": true,
+          "expr": "topk(5, sum by (user_agent_original) (count_over_time({service_name=\"kong-gateway\"} | kong_service_name=~\"flights|hotels\" | http_response_status_code=\"403\" [1m])))",
+          "legendFormat": "{{user_agent_original}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "Nobody blocked",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F2495C"
+          },
+          "displayName": "${__data.fields.user_agent_original}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "basic",
+        "orientation": "horizontal",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [],
+          "values": true,
+          "fields": "",
+          "limit": 5
+        },
+        "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 20,
+        "maxVizHeight": 48,
+        "text": {
+          "titleSize": 14,
+          "valueSize": 20
+        }
+      }
+    },
+    {
+      "id": 21,
+      "type": "bargauge",
+      "title": "Rate limit: blocked in the last minute, by client IP",
+      "description": "Who went over the limit on searches: per IP at act 2, per plan from act 3.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 23,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "queryType": "instant",
+          "instant": true,
+          "expr": "topk(5, sum by (client_address) (count_over_time({service_name=\"kong-gateway\"} | kong_service_name=~\"flights|hotels\" | http_response_status_code=\"429\" [1m])))",
+          "legendFormat": "{{client_address}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "Nobody blocked",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#FF9830"
+          },
+          "displayName": "${__data.fields.client_address}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "displayMode": "basic",
+        "orientation": "horizontal",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [],
+          "values": true,
+          "fields": "",
+          "limit": 5
+        },
+        "namePlacement": "top",
+        "sizing": "manual",
+        "minVizHeight": 20,
+        "maxVizHeight": 48,
+        "text": {
+          "titleSize": 14,
+          "valueSize": 20
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "row",
+      "title": "Flight search cache (act 2+)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 31,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Flight searches / s by cache status",
+      "description": "Hit: answered by Kong. Miss: the first search, sent to flights-svc. Bypass: signed-in callers, never cached.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (http_response_header_x_cache_status) (rate({service_name=\"kong-gateway\"} | kong_route_name=\"flights_search-flights\" | http_response_header_x_cache_status != \"\" [1m]))",
+          "legendFormat": "{{http_response_header_x_cache_status}}",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Hit"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Miss"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Bypass"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8E8E8E"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "interval": "15s",
+      "timeFrom": "5m"
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Flight search response time by cache status (median)",
+      "description": "Hits take a few ms; misses and bypasses wait for flights-svc.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.5, {service_name=\"kong-gateway\"} | kong_route_name=\"flights_search-flights\" | http_response_header_x_cache_status != \"\" | unwrap kong_latency_total [1m]) by (http_response_header_x_cache_status)",
+          "legendFormat": "{{http_response_header_x_cache_status}}",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Hit"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Miss"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF9830"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Bypass"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8E8E8E"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "interval": "15s",
+      "timeFrom": "5m"
+    },
+    {
+      "id": 22,
+      "type": "row",
+      "title": "Canary: flights v2 (act 2+)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Flight searches / s by version",
+      "description": "Which flights-svc version answered. v1 is 1.0.0, the canary is 2.0.0. Answers from the cache aren't counted.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 16,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "queryType": "range",
+          "legendFormat": "v{{http_response_header_x_service_version}}",
+          "expr": "sum by (http_response_header_x_service_version) (rate({service_name=\"kong-gateway\"} | kong_route_name=\"flights_search-flights\" | http_response_header_x_cache_status != \"Hit\" | http_response_header_x_service_version != \"\" [1m]))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "v1.0.0"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "v2.0.0"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "interval": "15s",
+      "timeFrom": "5m"
+    },
+    {
+      "id": 24,
+      "type": "stat",
+      "title": "Share answered by v2 (last 5 minutes)",
+      "description": "Compare with canary_percentage in infra/tripnest.yaml.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 41,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "queryType": "instant",
+          "instant": true,
+          "legendFormat": "v2",
+          "expr": "100 * sum(count_over_time({service_name=\"kong-gateway\"} | kong_route_name=\"flights_search-flights\" | http_response_header_x_cache_status != \"Hit\" | http_response_header_x_service_version = \"2.0.0\" [5m])) / sum(count_over_time({service_name=\"kong-gateway\"} | kong_route_name=\"flights_search-flights\" | http_response_header_x_cache_status != \"Hit\" | http_response_header_x_service_version != \"\" [5m]))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "noValue": "0%",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#B877D9"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
       "id": 11,
       "type": "row",
       "title": "AI Gateway (act 4+)",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 49,
         "w": 24,
         "h": 1
       }
@@ -742,7 +1368,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 50,
         "w": 8,
         "h": 9
       },
@@ -795,7 +1421,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 23,
+        "y": 50,
         "w": 8,
         "h": 9
       },
@@ -854,7 +1480,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 23,
+        "y": 50,
         "w": 8,
         "h": 9
       },

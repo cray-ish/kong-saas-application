@@ -26,9 +26,10 @@ files).
 
 | Persona | Act | What it does | What Kong does about it |
 |---|---|---|---|
+| `Visitor` | 1+ | signed out, repeats the popular flight searches | from act 2, answers from its cache (`X-Cache-Status: Hit`) |
 | `Traveler` | 1+ | searches, sometimes books; token + identity headers like the web app | nothing: it should always get through |
 | `PriceGrabberBot` | 2 | scrapes fares from one server with a bot User-Agent | `403 · bot-detection` |
-| `StealthScraper` | 2 | the same with a browser User-Agent | `429 · rate limit` after 20/min from its IP |
+| `StealthScraper` | 2 | the same with a browser User-Agent | `429 · rate limit` after 20 searches from its IP, for as long as it keeps hammering |
 | `Mallory` | 3 | reads and books as alice with a forged `X-User-Id` | `401` without a token; with hers, Kong replaces the header and she sees only her own trips |
 | `FreePartner` | 3 | searches faster than its plan allows, tries to book | `429` past 30/min, `403 · ACL: bookings are Premium only` |
 | `PremiumPartner` | 3+ | searches and books at a steady pace | nothing: Premium keeps going |
@@ -46,7 +47,7 @@ Failures column (and Grafana) change while the same personas keep running. In th
 
 | Act | `make attack` | Before the act | After `make act N=…` |
 |---|---|---|---|
-| 2 | `SCENARIO=act2` | bot and scraper get everything (0 failures) | bot all `403`, scraper about 20/min then `429`, travelers untouched, search latency down (cache) |
+| 2 | `SCENARIO=act2` | bot and scraper get everything (0 failures) | bot all `403`, scraper `429` after its first 20 (blocked attempts count too, so it stays blocked), travelers untouched, visitors answered from the cache (Grafana's cache panels) |
 | 3 | `SCENARIO=act3` | Mallory reads alice's trips and books as her | Mallory `401` or her own trips only; Free partner `429` and `403` on bookings; Premium and travelers fine |
 | 5 | `SCENARIO=act5`, then `make redteam` | jailbreaks answered, passport sent to the LLM, budget unlimited | jailbreaks `400`, PII as `PLACEHOLDER1…`, Free partner `429` on AI tokens, Nest users still answered |
 | 6 | `SCENARIO=act6` | no usage in Konnect | meters and draft invoices move for the partners (needs the metering token) |
@@ -59,6 +60,8 @@ Verified live: every "before" and "after" above, at acts 1, 3, 4, 5 and 7.
 - Expect some variance at act 4: DeepSeek itself sometimes refuses to echo a number.
 
 Notes:
+- **The cache is for signed-out visitors:** Kong bypasses it when a request carries an `Authorization` header, so
+  travelers' searches always reach flights-svc at act 2.
 - **Real bookings:** travelers, the Premium partner and the Premium agent make real bookings. `make reset` clears them
   before a rehearsal.
 - **The act 5 run needs the semantic switch off** until the OpenAI key is in (`semantic.enabled: false` in

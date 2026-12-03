@@ -7,6 +7,7 @@ For attackers, failures are the good news.
 
 from __future__ import annotations
 
+import itertools
 import os
 import random
 import threading
@@ -68,9 +69,12 @@ def bearer(token: str) -> dict:
 
 
 # ---- Client IPs: every persona looks like its own client to Kong (X-Forwarded-For) ---------------------------------
+_residential = itertools.cycle(random.sample(range(1, 255), 254))
+
+
 def residential_ip() -> str:
-    """A random client address (one per simulated traveler or partner)."""
-    return f"198.51.100.{random.randint(1, 254)}"
+    """The next client address: one per simulated visitor or traveler, so no two share a per-IP limit."""
+    return f"198.51.100.{next(_residential)}"
 
 
 BOT_IP = "203.0.113.66"       # the scraper's server
@@ -115,6 +119,7 @@ def judge(response, ok=(200, 201, 202, 204), reasons: dict | None = None) -> Non
 # ---- Demo data ---------------------------------------------------------------------------------------------------
 ROUTES = [("DXB", "LHR"), ("LHR", "DXB"), ("DAC", "DXB"), ("JFK", "LHR"), ("CDG", "JFK"), ("DXB", "DAC")]
 CITIES = ["London", "Dubai", "Paris", "Bangkok", "Amsterdam", "Barcelona", "Tokyo", "Singapore"]
+POPULAR_SEARCHES = [("DXB", "LHR", 14), ("DAC", "DXB", 14), ("JFK", "LHR", 21)]  # route + days from today
 SCRAPED_AIRPORTS = ["DXB", "LHR", "DAC", "JFK", "CDG", "SIN", "BKK", "AMS", "FRA", "DOH", "IST", "HND"]
 
 

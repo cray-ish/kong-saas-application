@@ -3,7 +3,7 @@
 # stopped (make attack SCENARIO=act2 [DURATION=60s] [USERS=30]).
 #
 #   baseline  travelers and partners going about their day (no trouble): run it in any act
-#   act2      travelers + a price-scraping bot + a stealth scraper        → bot-detection, per-IP rate limit, cache
+#   act2      visitors, travelers + a price-scraping bot + a scraper      → bot-detection, per-IP rate limit, cache
 #   act3      travelers + Mallory + a Free and a Premium partner          → token checks, header stripping, plans, ACL
 #   act4      travelers + Nest users                                      → answers from Auto through the AI Gateway
 #   act5      Nest users + a prompt attacker + a Free partner burning AI  → prompt guard, PII sanitizer, token budget
@@ -20,7 +20,7 @@ USERS=${3:-30}
 
 case "$SCENARIO" in
   baseline) CLASSES="Traveler PremiumPartner" ;;
-  act2) CLASSES="Traveler PriceGrabberBot StealthScraper" ;;
+  act2) CLASSES="Visitor Traveler PriceGrabberBot StealthScraper" ;;
   act3) CLASSES="Traveler Mallory FreePartner PremiumPartner" ;;
   act4) CLASSES="Traveler NestUser" ;;
   act5) CLASSES="NestUser PromptAttacker TokenBurner" ;;
