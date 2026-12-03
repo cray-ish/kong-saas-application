@@ -2,7 +2,8 @@
 #
 #   Kong (opentelemetry plugin) ─┐                      ┌─► Jaeger  traces   (UI :16686, Grafana "Jaeger")
 #                                ├─► collector ─────────┤
-#   flights / hotels / bookings ─┘   (OTLP in)          └─► Loki    logs     (Grafana "Loki")
+#   flights / hotels / bookings ─┘   (OTLP in)          ├─► Loki    logs     (Grafana "Loki")
+#                                                       └─► Langfuse  the AI Gateway's LLM calls (UI :3300)
 #
 # Senders only know this address, so a tracing or logging backend can be swapped here without touching Kong or the
 # services. Kong and the services put the trace and span IDs on every log record; Loki keeps them as structured
@@ -23,6 +24,51 @@ processors:
     error_mode: ignore
     log_statements:
       - delete_matching_keys(log.attributes, "^http\\.(request|response)\\.header\\.(cookie|set[-_]cookie|proxy[-_]authorization|x[-_]api[-_]key|apikey)$")
+      # When a Nest model logs payloads (AI Gateway), the access log also carries the prompt and the answer, both as
+      # kong.gen_ai.proxy.payload.* and as the request and response bodies. They go to Langfuse, which needs a login;
+      # Loki is open to anyone who can open Grafana.
+      - delete_matching_keys(log.attributes, "^((kong\\.gen_)?ai\\..*\\.payload\\..*|http\\.(request|response)\\.body)$")
+  # Loki refuses a record with more than 128 attributes, and with it the whole batch it came in (dozens of records,
+  # from every service). Kong's access log is near that: ~115 per API request, ~140 per LLM call. Most of it never
+  # changes: the route's and service's configuration (timeouts, buffering, created_at, …, ~33 attributes), repeated on
+  # every line. Keep their names (the dashboard groups by them), drop the rest, and drop headers that are transport
+  # noise or repeat a kong.latency.* value. Every header that says something about the request stays.
+  transform/trim-kong-access-logs:
+    error_mode: ignore
+    log_statements:
+      - set(log.cache["route"], log.attributes["kong.route.name"]) where log.attributes["kong.route.name"] != nil
+      - set(log.cache["service"], log.attributes["kong.service.name"]) where log.attributes["kong.service.name"] != nil
+      - delete_matching_keys(log.attributes, "^kong\\.(route|service)\\.")
+      - set(log.attributes["kong.route.name"], log.cache["route"]) where log.cache["route"] != nil
+      - set(log.attributes["kong.service.name"], log.cache["service"]) where log.cache["service"] != nil
+      - delete_matching_keys(log.attributes, "^kong\\.(request\\.started_at|workspace\\.id)$")
+      - delete_matching_keys(log.attributes, "^http\\.request\\.header\\.(sec[-_].*|connection|accept[-_]encoding|cache[-_]control|pragma|priority|upgrade[-_]insecure[-_]requests)$")
+      - delete_matching_keys(log.attributes, "^http\\.response\\.header\\.(connection|date|server|via|access[-_]control[-_].*|x[-_]kong[-_](upstream|proxy|response)[-_]latency)$")
+  # Same for traces: Jaeger gets the LLM call's model, tokens and timing, never the conversation (see langfuse below).
+  transform/drop-llm-payloads:
+    error_mode: ignore
+    trace_statements:
+      - delete_matching_keys(span.attributes, "^gen_ai\\.(input\\.messages|output\\.messages|system_instructions)$")
+  # Langfuse gets the LLM calls only: the AI Gateway's "chat <model>" span, whose gen_ai.* attributes become a
+  # generation (model, tokens, cost, latency, and the conversation when logged). Kong's other spans (router, plugins,
+  # CORS preflights, requests a guard blocked before any LLM) stay in Jaeger.
+  filter/llm-calls-only:
+    error_mode: ignore
+    traces:
+      span:
+        - resource.attributes["service.name"] != "kong-ai-gateway"
+        - attributes["gen_ai.operation.name"] == nil
+  # Its parent (Kong's request span) isn't sent, so make the LLM call the root: one Langfuse trace per call, named after
+  # it. The trace ID stays the same, so a Langfuse trace still finds its full request in Jaeger. And Kong sends the
+  # conversation as structured attributes (a list of {role, parts}); Langfuse wants JSON text, or it shows the raw OTLP
+  # encoding. String() turns them into JSON.
+  transform/llm-call-as-trace:
+    error_mode: ignore
+    trace_statements:
+      - set(span.parent_span_id, SpanID(0x0000000000000000))
+      - set(span.attributes["gen_ai.input.messages"], String(span.attributes["gen_ai.input.messages"])) where span.attributes["gen_ai.input.messages"] != nil
+      - set(span.attributes["gen_ai.output.messages"], String(span.attributes["gen_ai.output.messages"])) where span.attributes["gen_ai.output.messages"] != nil
+      - set(span.attributes["gen_ai.system_instructions"], String(span.attributes["gen_ai.system_instructions"])) where span.attributes["gen_ai.system_instructions"] != nil
 
 exporters:
   otlp_grpc/jaeger:
@@ -30,6 +76,15 @@ exporters:
     tls: { insecure: true }
   otlp_http/loki:
     endpoint: http://loki:3100/otlp # Loki's native OTLP ingestion (adds /v1/logs)
+  # Langfuse (llm-observability stack): OTLP over HTTP only, signed with the Nest project's keys (Basic auth, from
+  # infra/secrets/otel-collector.env). Ingestion version 4 makes traces show up at once instead of minutes later.
+  # When that stack is down, these exports fail and are dropped after a few retries; Jaeger and Loki carry on.
+  otlp_http/langfuse:
+    traces_endpoint: http://langfuse-web:3000/api/public/otel/v1/traces
+    headers:
+      Authorization: ${env:LANGFUSE_OTLP_AUTH}
+      x-langfuse-ingestion-version: "4"
+    retry_on_failure: { max_elapsed_time: 30s }
 
 extensions:
   health_check: { endpoint: 0.0.0.0:13133 }
@@ -39,11 +94,15 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, transform/drop-llm-payloads, batch]
       exporters: [otlp_grpc/jaeger]
+    traces/langfuse:
+      receivers: [otlp]
+      processors: [memory_limiter, filter/llm-calls-only, transform/llm-call-as-trace, batch]
+      exporters: [otlp_http/langfuse]
     logs:
       receivers: [otlp]
-      processors: [memory_limiter, transform/drop-credentials, batch]
+      processors: [memory_limiter, transform/drop-credentials, transform/trim-kong-access-logs, batch]
       exporters: [otlp_http/loki]
   telemetry:
     logs: { level: warn }

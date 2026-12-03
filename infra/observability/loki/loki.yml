@@ -33,6 +33,10 @@ schema_config:
 
 limits_config:
   allow_structured_metadata: true
+  # Kong's access log puts every field on a line as structured metadata. The collector trims it to ~85 per API request
+  # and ~105 per LLM call, but an act 5 failover (more tried targets) or a browser's extra headers adds more, and one
+  # line over the limit makes Loki refuse the whole batch it came in. The default is 128.
+  max_structured_metadata_entries_count: 256
   retention_period: 72h
 
 compactor:

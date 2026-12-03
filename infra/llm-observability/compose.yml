@@ -1,0 +1,149 @@
+# TripNest stack: LLM observability. Langfuse shows every call Nest makes through the AI Gateway: the model that
+# answered, tokens, cost, latency and, when the model logs payloads, the conversation itself.
+#
+#   make up-llm-observability     start it        make down-llm-observability    stop it (keeps data)
+#
+#   kong-ai-gateway ──OTLP──► otel-collector ──► Jaeger + Loki            (observability stack, as before)
+#                                            └─► Langfuse :3300           (AI Gateway spans only, this stack)
+#
+# Kong already marks each LLM call with a "chat <model>" span carrying the OpenTelemetry GenAI attributes
+# (gen_ai.request.model, gen_ai.usage.input_tokens, …), which Langfuse turns into a "generation". No SDK in the app.
+#
+# Langfuse needs its own Postgres, ClickHouse (traces), Redis (queues) and S3 (MinIO, raw events). They are private to
+# this stack, apart from the shared Postgres and Redis, so the gateways' Redis and the services' databases stay as the
+# demo shows them. Every name starts with langfuse- because all stacks share the `tripnest` network.
+# Logins and keys come from infra/secrets/langfuse.env, rendered by `make secrets` (login: make passwords).
+
+name: tripnest-llm-observability
+
+x-langfuse-env: &langfuse-env
+  NEXTAUTH_URL: http://localhost:3300
+  TELEMETRY_ENABLED: "false" # no usage reports to Langfuse from a demo laptop
+  CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+  CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+  CLICKHOUSE_USER: clickhouse
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: langfuse-redis
+  REDIS_PORT: "6379"
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+
+x-langfuse-depends-on: &langfuse-depends-on
+  langfuse-db: { condition: service_healthy }
+  langfuse-clickhouse: { condition: service_healthy }
+  langfuse-redis: { condition: service_healthy }
+  langfuse-minio: { condition: service_healthy }
+
+services:
+  langfuse-web: # the UI and the OTLP endpoint (POST /api/public/otel/v1/traces): http://localhost:3300
+    image: docker.langfuse.com/langfuse/langfuse:4.92.0
+    restart: unless-stopped
+    env_file: [../secrets/langfuse.env]
+    environment:
+      <<: *langfuse-env
+      # Created on the first start: the organization, the project the collector writes to (with the keys from
+      # langfuse.env) and the admin who signs in. Sign-up stays closed: there is nothing to sign up for.
+      LANGFUSE_INIT_ORG_ID: tripnest
+      LANGFUSE_INIT_ORG_NAME: TripNest
+      LANGFUSE_INIT_PROJECT_ID: nest
+      LANGFUSE_INIT_PROJECT_NAME: Nest
+      LANGFUSE_INIT_USER_EMAIL: admin@tripnest.dev
+      LANGFUSE_INIT_USER_NAME: TripNest admin
+      AUTH_DISABLE_SIGNUP: "true"
+    ports: ["127.0.0.1:3300:3000"]
+    depends_on: *langfuse-depends-on
+    healthcheck:
+      # Next.js listens on the container's hostname, not on localhost.
+      test: ["CMD-SHELL", "wget -qO- http://$$HOSTNAME:3000/api/public/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  langfuse-worker: # turns the raw events into traces and observations in ClickHouse
+    image: docker.langfuse.com/langfuse/langfuse-worker:4.92.0
+    restart: unless-stopped
+    env_file: [../secrets/langfuse.env]
+    environment: *langfuse-env
+    depends_on: *langfuse-depends-on
+
+  langfuse-db: # users, projects, API keys, prompts, model prices
+    image: postgres:17-alpine
+    restart: unless-stopped
+    env_file: [../secrets/langfuse.env] # POSTGRES_PASSWORD
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_DB: langfuse
+    volumes: ["langfuse-db-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langfuse"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  langfuse-clickhouse: # traces, observations and scores
+    image: clickhouse/clickhouse-server:26.3.62.3
+    restart: unless-stopped
+    user: "101:101"
+    env_file: [../secrets/langfuse.env] # CLICKHOUSE_PASSWORD
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+    volumes:
+      - langfuse-clickhouse-data:/var/lib/clickhouse
+      - langfuse-clickhouse-logs:/var/log/clickhouse-server
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  langfuse-redis: # Langfuse's queues and cache (not the gateways' Redis)
+    image: redis:7.4.7-alpine
+    restart: unless-stopped
+    env_file: [../secrets/langfuse.env] # REDIS_AUTH
+    command: ["sh", "-c", 'exec redis-server --requirepass "$$REDIS_AUTH" --maxmemory-policy noeviction']
+    volumes: ["langfuse-redis-data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", 'redis-cli -a "$$REDIS_AUTH" --no-auth-warning ping | grep -q PONG']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  langfuse-minio: # S3 for raw ingestion events and media; creates its "langfuse" bucket on start
+    # Chainguard publishes only :latest for free, so the image is pinned by digest (as Langfuse's own compose uses it).
+    image: cgr.dev/chainguard/minio@sha256:482c1279e6609a7e874c2e95f9de0968b33573c26cd12cf966fd343be0b83589
+    restart: unless-stopped
+    env_file: [../secrets/langfuse.env] # MINIO_ROOT_PASSWORD
+    environment:
+      MINIO_ROOT_USER: minio
+    entrypoint: sh
+    command: ["-c", 'mkdir -p /data/langfuse && exec minio server --address ":9000" --console-address ":9001" /data']
+    volumes: ["langfuse-minio-data:/data"]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  langfuse-db-data:
+  langfuse-clickhouse-data:
+  langfuse-clickhouse-logs:
+  langfuse-redis-data:
+  langfuse-minio-data:
+
+networks:
+  default:
+    name: tripnest
+    external: true

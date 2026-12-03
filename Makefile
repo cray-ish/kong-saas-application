@@ -2,7 +2,7 @@
 
 # The local runtime is split into stacks, one compose project each (infra/<stack>/compose.yml), all on the shared
 # `tripnest` network so they reach each other by service name. Start them together (make up) or one at a time.
-STACKS   := data apps identity observability api-gateway ai-gateway
+STACKS   := data apps identity observability llm-observability api-gateway ai-gateway
 NETWORK  := tripnest
 ENV_FILE := $(if $(wildcard infra/.env),--env-file infra/.env)
 compose   = docker compose $(ENV_FILE) -f infra/$(1)/compose.yml
@@ -36,6 +36,7 @@ passwords: ## Show the demo logins (from infra/secrets/demo.env)
 	@echo "Keycloak admin (http://localhost:8180/auth/admin): admin / $$(sed -n 's/^KC_BOOTSTRAP_ADMIN_PASSWORD=//p' infra/secrets/demo.env)"
 	@echo "Grafana admin (http://localhost:3000): admin / $$(sed -n 's/^GF_SECURITY_ADMIN_PASSWORD=//p' infra/secrets/demo.env)"
 	@echo "pgAdmin (http://localhost:5050): admin@tripnest.dev / $$(sed -n 's/^PGADMIN_DEFAULT_PASSWORD=//p' infra/secrets/demo.env)"
+	@echo "Langfuse (http://localhost:3300): admin@tripnest.dev / $$(sed -n 's/^LANGFUSE_ADMIN_PASSWORD=//p' infra/secrets/demo.env)"
 
 # --- Local stacks (infra/<stack>/compose.yml) ----------------------------------------------
 
@@ -57,6 +58,11 @@ up-identity: secrets network ## Start Keycloak
 
 up-observability: secrets network ## Start the OTel Collector, Jaeger, Loki, Prometheus and Grafana
 	$(call compose,observability) up -d
+
+up-llm-observability: secrets network ## Start Langfuse: every LLM call through the AI Gateway → http://localhost:3300
+	$(call compose,llm-observability) up -d --wait
+	@echo "Model prices for Langfuse (from infra/tripnest.yaml):" && python3 infra/llm-observability/model_prices.py
+	@echo "Langfuse → http://localhost:3300  (login: make passwords)"
 
 up-api-gateway: kong-up ## Same as make kong-up
 
@@ -243,6 +249,6 @@ slides: ## Present the deck offline → http://127.0.0.1:8765/presenter.html (S 
 slides-build: ## Regenerate slides/slides.excalidraw from slides/build.py
 	python3 slides/build.py
 
-.PHONY: help secrets passwords network up up-data up-apps up-identity up-observability up-api-gateway up-ai-gateway down clean ps logs reset test web-test smoke web-dev slides slides-build kong-generate kong-init \
+.PHONY: help secrets passwords network up up-data up-apps up-identity up-observability up-llm-observability up-api-gateway up-ai-gateway down clean ps logs reset test web-test smoke web-dev slides slides-build kong-generate kong-init \
 	konnect-cert kong-validate act kong-plan kong-up kong-down ai-up ai-down kong-destroy specs \
 	billing billing-status billing-archive billing-destroy load load-stop attack redteam redteam-view

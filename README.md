@@ -19,7 +19,7 @@ make up              # data, apps, identity and observability stacks (or one at 
 make act N=1         # configure both gateways in Konnect for act 1 (first run also creates the control planes)
 make kong-up         # start the API gateway's data plane → http://localhost:8000
 make ai-up           # start the AI Gateway's data plane → http://localhost:8010
-make passwords       # demo logins (alice, mallory, partner developers, Keycloak + Grafana + pgAdmin admin)
+make passwords       # demo logins (alice, mallory, partner developers, Keycloak + Grafana + pgAdmin + Langfuse admin)
 make act N=2         # move the story on; each act waits until the gateways have the new configuration
 make reset           # wipe bookings, re-seed flights & hotels (before each rehearsal)
 make down            # stop every stack (make clean also deletes data)
@@ -45,6 +45,7 @@ reach each other by service name. Start, stop and watch them one at a time:
 | apps | `infra/apps/compose.yml` | flights ×2 (+ v2), hotels, bookings, their init jobs, web | `make up-apps` (starts data first) · `make down-apps` |
 | identity | `infra/identity/compose.yml` | Keycloak | `make up-identity` · `make down-identity` |
 | observability | `infra/observability/compose.yml` | OTel Collector, Jaeger, Loki, Prometheus, Grafana | `make up-observability` · `make down-observability` |
+| llm-observability | `infra/llm-observability/compose.yml` | Langfuse (web, worker) and its Postgres, ClickHouse, Redis, MinIO | `make up-llm-observability` · `make down-llm-observability` |
 | api-gateway | `infra/api-gateway/compose.yml` | Kong Gateway data plane (`kong`) | `make kong-up` · `make kong-down` |
 | ai-gateway | `infra/ai-gateway/compose.yml` | Kong AI Gateway data plane (`ai-gateway`), PII service | `make ai-up` · `make ai-down` |
 
@@ -62,6 +63,7 @@ First start takes a few minutes: images download and the flights database is see
 | Konnect: AI Gateway models, policies, MCP server | cloud.konghq.com › AI Gateway › `tripnest-ai` |
 | Grafana dashboard "TripNest × Kong" | http://localhost:3000 |
 | Jaeger traces | http://localhost:16686 |
+| Langfuse: every LLM call through the AI Gateway (act 4+) | http://localhost:3300 (login: `make passwords`) |
 | Logs (Loki) | Grafana › Explore › Loki, e.g. `{service_name="bookings-svc"}` |
 | Keycloak admin console (realm `tripnest`) | http://localhost:8180/auth/admin |
 | Prometheus | http://localhost:9090 |
@@ -115,6 +117,7 @@ infra/data/           stack: Postgres (postgres/init creates the service databas
 infra/apps/           stack: the services and the web front end
 infra/identity/       stack: Keycloak (keycloak/ holds the realm template)
 infra/observability/  stack: otel-collector/, jaeger, loki/, prometheus/, grafana/ (one folder per tool's config)
+infra/llm-observability/  stack: Langfuse; model_prices.py gives it the model prices from tripnest.yaml
 infra/api-gateway/        stack: Kong Gateway data plane (web app, REST APIs)
 infra/api-gateway/kong/   its config as Terraform: routes generated from the OpenAPI specs, one file per demo act
 infra/ai-gateway/         stack: Kong AI Gateway data plane, PII service
@@ -147,6 +150,8 @@ which forwards traces to **Jaeger** and logs to **Loki**:
 
 - **Kong** (`opentelemetry` plugin, act 1+): a span per request with its plugins' timings, an access-log record per
   request, and its own errors. It starts the trace and passes it on (W3C `traceparent`), and returns `X-Trace-Id`.
+  Before Loki, the collector removes credentials (cookies, API keys), LLM conversations, the route's and service's
+  fixed configuration (their names stay) and a few transport headers, so each line stays under Loki's metadata limit.
 - **Services** (`tripnest_common/telemetry.py`): a span per request, per SQL statement and per call to another service,
   so a booking shows Kong → bookings-svc → flights-svc / hotels-svc → Postgres in one trace. Every log line carries the
   trace and span IDs. `X-Request-ID` is the trace ID too, unless the caller sent one.
@@ -154,6 +159,22 @@ which forwards traces to **Jaeger** and logs to **Loki**:
   Loki, each line's *Open trace in Jaeger* link opens its trace.
 
 Telemetry is on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (compose sets it), so tests and the CLI run without it.
+
+### LLM calls (Langfuse)
+
+`make up-llm-observability` starts **Langfuse** at http://localhost:3300 (admin@tripnest.dev, password from
+`make passwords`). It shows each LLM call Nest makes through the AI Gateway: the model that answered, tokens, cost and
+latency, as one trace per call.
+
+- **Where it comes from:** for every LLM call, Kong's AI Gateway emits a `chat <model>` span carrying the OpenTelemetry
+  GenAI attributes (`gen_ai.request.model`, `gen_ai.usage.input_tokens`, …). The collector sends only those spans to
+  Langfuse, which turns each into a *generation*. The trace ID is the same as in Jaeger, where the full request is.
+- **Cost:** Langfuse prices each call from `infra/tripnest.yaml` (`ai_gateway.models`). The `make` target loads the
+  prices, so after a price change run `python3 infra/llm-observability/model_prices.py`.
+- **Conversations:** Kong also puts the prompt and the answer on the span (the models' `logging.payloads`, on by
+  default), so Langfuse shows them. The collector strips them from what goes to Jaeger and Loki, which have no login.
+  To keep them out of Langfuse too:
+  `make act N=… AI_ARGS="-var log_llm_payloads=false"`.
 
 **Nest** (`/assistant`, "Ask Nest" in the menu): the travel assistant, a chat with a model menu like ChatGPT's. The
 page sends the conversation and a model name to Kong's AI Gateway (`:8010/ai/chat/completions`, act 4 onward; its own

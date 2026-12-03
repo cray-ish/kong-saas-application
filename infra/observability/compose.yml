@@ -12,6 +12,7 @@ services:
     image: otel/opentelemetry-collector:0.166.0
     restart: unless-stopped
     command: ["--config=/etc/otelcol/config.yml"]
+    env_file: [../secrets/otel-collector.env] # LANGFUSE_OTLP_AUTH, rendered by make secrets
     volumes: ["./otel-collector/otel-collector.yml:/etc/otelcol/config.yml:ro"]
     depends_on: [jaeger, loki]
 

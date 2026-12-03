@@ -105,6 +105,12 @@ variable "otel_endpoint" {
   default     = "http://otel-collector:4318"
 }
 
+variable "log_llm_payloads" {
+  description = "Put each Nest conversation (prompt and answer) on its LLM span, so Langfuse shows it. The collector keeps it out of Jaeger and Loki. Off: Langfuse shows model, tokens, cost and latency only."
+  type        = bool
+  default     = true
+}
+
 # ---------------------------------------------------------------------------------------
 # Identity (Keycloak)
 # ---------------------------------------------------------------------------------------

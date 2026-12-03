@@ -143,6 +143,9 @@ resource "konnect_ai_gateway_model" "nest" {
       route    = { paths = ["/ai"], model = { body_param = "model", values = [each.key] } }
       balancer = { priority = local.balancer }
       model    = { name_header = true } # X-Kong-LLM-Model: which model really answered (shown under each reply)
+      # Kong always puts the call's model and tokens on its "chat <model>" span (gen_ai.*); with payloads it adds the
+      # messages too (gen_ai.input.messages / gen_ai.output.messages), for Langfuse. See var.log_llm_payloads.
+      logging = { payloads = var.log_llm_payloads }
     }
     targets  = [for t in each.value.targets : local.target_entity[t.provider]]
     policies = local.nest_policies
